@@ -27,6 +27,20 @@ jobs:
           distribution: temurin
           java-version: "17"
 
+      - name: Signaturschlüssel öffnen (stimmt das Passwort?)
+        env:
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          if [ -z "$ANDROID_KEYSTORE_PASSWORD" ]; then
+            echo "::error title=Secret fehlt::Das Repository-Secret ANDROID_KEYSTORE_PASSWORD fehlt (Settings → Secrets and variables → Actions)."
+            exit 1
+          fi
+          KS="$RUNNER_TEMP/release.p12"
+          git fetch --depth=1 origin android-signing || { echo "::error::Der Branch android-signing mit dem Schlüssel fehlt."; exit 1; }
+          git show FETCH_HEAD:release.p12.enc > "$RUNNER_TEMP/release.p12.enc"
+          openssl enc -d -aes-256-cbc -pbkdf2 -iter 1000000 -in "$RUNNER_TEMP/release.p12.enc" -out "$KS" -pass env:ANDROID_KEYSTORE_PASSWORD \
+            || { echo "::error::Der Signaturschlüssel ließ sich nicht entschlüsseln. Stimmt ANDROID_KEYSTORE_PASSWORD noch?"; exit 1; }
+
       - name: Tests und APK bauen
         env:
           BUILD_NUMBER: ${{ github.run_number }}
@@ -41,15 +55,7 @@ jobs:
         run: |
           set -eo pipefail
           BT="$ANDROID_HOME/build-tools/$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -1)"
-          if [ -z "$ANDROID_KEYSTORE_PASSWORD" ]; then
-            echo "::error title=Secret fehlt::Das Repository-Secret ANDROID_KEYSTORE_PASSWORD fehlt (Settings → Secrets and variables → Actions)."
-            exit 1
-          fi
           KS="$RUNNER_TEMP/release.p12"
-          git fetch --depth=1 origin android-signing || { echo "::error::Der Branch android-signing mit dem Schlüssel fehlt."; exit 1; }
-          git show FETCH_HEAD:release.p12.enc > "$RUNNER_TEMP/release.p12.enc"
-          openssl enc -d -aes-256-cbc -pbkdf2 -iter 1000000 -in "$RUNNER_TEMP/release.p12.enc" -out "$KS" -pass env:ANDROID_KEYSTORE_PASSWORD \
-            || { echo "::error::Der Signaturschlüssel ließ sich nicht entschlüsseln. Stimmt ANDROID_KEYSTORE_PASSWORD noch?"; exit 1; }
           "$BT/apksigner" sign --min-sdk-version 29 \
             --ks "$KS" --ks-key-alias klartastatur --ks-pass env:ANDROID_KEYSTORE_PASSWORD \
             --v1-signing-enabled false --v2-signing-enabled true --v3-signing-enabled true KlarTastatur.apk
