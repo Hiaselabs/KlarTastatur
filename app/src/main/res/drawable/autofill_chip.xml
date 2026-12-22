@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Hintergrund der Autofill-Knöpfe in der Leiste (wird vom Autofill-Dienst gezeichnet) -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+    <solid android:color="#FF262E33" />
+    <corners android:radius="17dp" />
+</shape>

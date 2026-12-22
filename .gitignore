@@ -1,0 +1,13 @@
+.gradle/
+build/
+local.properties
+.idea/
+*.iml
+.kotlin/
+app/.cxx/
+
+# Signaturschlüssel nie einchecken
+*.jks
+*.keystore
+*.p12
+.env

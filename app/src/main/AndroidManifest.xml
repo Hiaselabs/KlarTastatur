@@ -1,0 +1,90 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Nur um zu prüfen, ob gerade Internet da ist (sonst wird offline diktiert) -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.VIBRATE" />
+    <!-- Für „Jetzt aktualisieren“ in den Einstellungen -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+
+    <queries>
+        <intent>
+            <action android:name="android.speech.RecognitionService" />
+        </intent>
+        <!-- Passwort-Manager: nur Name, Symbol und Startknopf -->
+        <intent>
+            <action android:name="android.service.autofill.AutofillService" />
+        </intent>
+        <package android:name="com.x8bit.bitwarden" />
+        <package android:name="com.onepassword.android" />
+        <package android:name="proton.android.pass" />
+        <package android:name="com.dashlane" />
+        <package android:name="com.lastpass.lpandroid" />
+        <package android:name="com.callpod.android_apps.keeper" />
+        <package android:name="com.nordpass.android.app.password.manager" />
+        <package android:name="io.enpass.app" />
+        <package android:name="com.siber.roboform" />
+        <package android:name="keepass2android.keepass2android" />
+        <package android:name="com.kunzisoft.keepass.libre" />
+        <package android:name="com.kunzisoft.keepass.free" />
+        <!-- Einmaliger Datenumzug aus der bisherigen KlarTastatur -->
+        <provider android:authorities="io.github.hiaselabs.umzug" />
+    </queries>
+
+    <application
+        android:allowBackup="false"
+        android:dataExtractionRules="@xml/data_extraction_rules"
+        android:fullBackupContent="false"
+        android:usesCleartextTraffic="false"
+        android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher"
+        android:label="@string/app_name"
+        android:supportsRtl="true"
+        android:theme="@android:style/Theme.DeviceDefault">
+
+        <activity
+            android:name=".SettingsActivity"
+            android:exported="true"
+            android:theme="@android:style/Theme.DeviceDefault.NoActionBar"
+            android:label="@string/app_name">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <service
+            android:name=".KlarSpellChecker"
+            android:exported="true"
+            android:label="@string/spell_checker"
+            android:permission="android.permission.BIND_TEXT_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.textservice.SpellCheckerService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.view.textservice.scs"
+                android:resource="@xml/spellchecker" />
+        </service>
+
+        <provider
+            android:name=".MediaProvider"
+            android:authorities="io.github.hiaselabs.tastatur.media"
+            android:exported="false"
+            android:grantUriPermissions="true" />
+
+        <service
+            android:name=".KeyboardService"
+            android:exported="true"
+            android:label="@string/app_name"
+            android:permission="android.permission.BIND_INPUT_METHOD">
+            <intent-filter>
+                <action android:name="android.view.InputMethod" />
+            </intent-filter>
+            <meta-data
+                android:name="android.view.im"
+                android:resource="@xml/method" />
+        </service>
+    </application>
+</manifest>
