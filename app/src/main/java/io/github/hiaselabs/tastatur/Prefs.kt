@@ -119,6 +119,11 @@ class Prefs(context: Context) {
         get() = sp.getBoolean(KEY_CLIP_HISTORY, true)
         set(v) = sp.edit().putBoolean(KEY_CLIP_HISTORY, v).apply()
 
+    /** Getippte Suchwörter für GIFs und Sticker an GIPHY schicken (erst nach Zustimmung). */
+    var giphySearchAllowed: Boolean
+        get() = sp.getBoolean("giphy_search_allowed", false)
+        set(v) = sp.edit().putBoolean("giphy_search_allowed", v).apply()
+
     /** Animierte Emojis von Google laden (erst nach Zustimmung). */
     var onlineAnimated: Boolean
         get() = sp.getBoolean(KEY_ONLINE_ANIMATED, false)

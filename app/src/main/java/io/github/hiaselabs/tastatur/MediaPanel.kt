@@ -107,6 +107,18 @@ class MediaPanel(
     /** Ergebnis der Suche aus der Tastatur. */
     fun search(t: Tab, query: String) {
         val q = query.trim().ifEmpty { null }
+        if (t != Tab.EMOJI && q != null && giphy.hasKey() && !Net.gesperrt && !giphy.searchAllowed) {
+            // Datenschutz: Getipptes geht nie ungefragt ins Netz
+            select(t)
+            loadToken++
+            ownItems = emptyList(); gifItems = emptyList(); glyphItems = emptyList()
+            mediaAdapter.notifyDataSetChanged()
+            askConsent("Dein Suchwort „$q“ geht an den GIF-Dienst GIPHY. Sonst wird nichts übertragen, was du tippst. Tippe hier, um die GIF-Suche zu erlauben.") {
+                giphy.searchAllowed = true
+                search(t, query)
+            }
+            return
+        }
         when (t) {
             Tab.EMOJI -> emojiQuery = q
             Tab.GIF -> gifQuery = q
@@ -117,7 +129,7 @@ class MediaPanel(
 
     /** Beim Öffnen: Trend-GIFs schon vorladen, wenn ein GIPHY-Schlüssel eingerichtet ist. */
     fun prefetch() {
-        if (giphy.hasKey()) ImageLoader.run { giphy.prefetchTrending() }
+        if (giphy.hasKey() && !Net.gesperrt) ImageLoader.run { giphy.prefetchTrending() }
     }
 
     fun refreshRecents() {
@@ -302,6 +314,10 @@ class MediaPanel(
             showStatus(if (cached.isEmpty()) "Nichts gefunden." else null)
             mediaAdapter.notifyDataSetChanged()
             mediaGrid.setSelection(0)
+            return
+        }
+        if (Net.gesperrt) {
+            showStatus("In Passwort- und Inkognito-Feldern bleibt die Tastatur offline.")
             return
         }
         ImageLoader.run {

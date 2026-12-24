@@ -484,6 +484,7 @@ class SettingsActivity : Activity() {
             if (!on) ClipboardStore(this).clearUnpinned()
         }
         switch("Animierte Emojis aus dem Netz laden", prefs.onlineAnimated) { prefs.onlineAnimated = it }
+        switch("Getippte GIF-Suche an GIPHY erlauben", prefs.giphySearchAllowed) { prefs.giphySearchAllowed = it }
         button("Gelernte Wörter löschen") {
             EngineHolder.get(this).clearUserData()
             EmojiData.forgetLearned(this)
