@@ -66,6 +66,7 @@ Eine dunkle, schlichte Android-Tastatur für Deutsch und Englisch. Sie bringt Ti
 ## Datenschutz
 
 - Alles, was du tippst, bleibt auf dem Handy. Wortvorschläge, Rechtschreibung, Wischen und das Offline-Diktat arbeiten ohne Internet.
+- Die Schlüssel für Groq und GIPHY liegen verschlüsselt auf dem Handy (Android Keystore). „Alles Persönliche löschen“ in den Einstellungen entfernt Wörter, Zwischenablage, „Meine Daten“ und Schlüssel auf einmal.
 - Ins Internet geht die App nur, wenn du es auslöst: Modell-Download (huggingface.co), Groq-Diktat (eingeschaltet oder einzeln über ⚡ Online), GIPHY-Suche und animierte Emojis (jeweils abschaltbar bzw. erst nach Zustimmung). Ohne Offline-Modell und ohne Groq übernimmt die Spracherkennung des Handys, die je nach Gerät das Internet nutzt. Gelernte Wörter gehen dabei nie mit, sie helfen nur der Erkennung auf dem Handy. Dazu kommt die Update-Prüfung: beim Öffnen der Einstellungen eine Anfrage an GitHub, ohne Daten aus der App.
 - **Getippter Text verlässt das Handy nicht.** Einzige Ausnahme ist das Wort, das du selbst in die GIF- oder Sticker-Suche eingibst. Es geht an GIPHY, und erst, wenn du dem einmal zugestimmt hast (in den Einstellungen widerrufbar).
 - **In Passwort- und Inkognito-Feldern ist die Tastatur ganz offline:** kein Groq, keine Spracherkennung des Handys, keine GIFs, Trends oder nachgeladenen Emojis. Diktieren geht dort nur mit Offline-Modell.

@@ -9,8 +9,8 @@ class Prefs(context: Context) {
         context.applicationContext.getSharedPreferences("settings", Context.MODE_PRIVATE)
 
     var groqKey: String
-        get() = sp.getString(KEY_GROQ, "") ?: ""
-        set(v) = sp.edit().putString(KEY_GROQ, v.trim()).apply()
+        get() = Geheim.get(sp, KEY_GROQ)
+        set(v) = Geheim.put(sp, KEY_GROQ, v)
 
     /** "de" oder "auto" (automatische Spracherkennung beim Diktieren). */
     var voiceLanguage: String
@@ -140,8 +140,8 @@ class Prefs(context: Context) {
         set(v) = sp.edit().putString(KEY_ONE_HANDED, v).apply()
 
     var giphyKey: String
-        get() = sp.getString(KEY_GIPHY, "") ?: ""
-        set(v) = sp.edit().putString(KEY_GIPHY, v.trim()).apply()
+        get() = Geheim.get(sp, KEY_GIPHY)
+        set(v) = Geheim.put(sp, KEY_GIPHY, v)
 
     /** Wischen zum Schreiben. */
     var gestureTyping: Boolean

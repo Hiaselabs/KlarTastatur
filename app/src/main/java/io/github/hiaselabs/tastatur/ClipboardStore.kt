@@ -69,6 +69,7 @@ class ClipboardStore(private val context: Context) {
      * @return true, wenn etwas frisch Kopiertes erkannt wurde
      */
     fun capture(changed: Boolean = false): Boolean {
+        syncCleared()
         if (!enabled) return false
         expire()
         try {
@@ -190,6 +191,29 @@ class ClipboardStore(private val context: Context) {
     private fun isSensitive(desc: ClipDescription): Boolean =
         try { desc.extras?.getBoolean(EXTRA_SENSITIVE) == true } catch (_: Exception) { false }
 
+    private val sp = context.applicationContext.getSharedPreferences("settings", Context.MODE_PRIVATE)
+    private var clearedSeen = sp.getLong(KEY_CLEARED, 0L)
+
+    /** Verlauf samt Angeheftetem löschen, auch in der gerade laufenden Tastatur und in der Zwischenablage des Handys. */
+    fun clearAll(now: Long = System.currentTimeMillis()) {
+        items.clear()
+        current = null
+        save()
+        clearedSeen = now
+        sp.edit().putLong(KEY_CLEARED, now).apply()
+        try { cm.clearPrimaryClip() } catch (_: Exception) { }
+    }
+
+    /** Wurde in den Einstellungen gelöscht, während diese Tastatur den Verlauf noch im Arbeitsspeicher hat? */
+    private fun syncCleared() {
+        val t = sp.getLong(KEY_CLEARED, 0L)
+        if (t <= clearedSeen) return
+        clearedSeen = t
+        current = null
+        items.removeAll { it.time <= t }
+        save()
+    }
+
     /** Abgelaufenes löschen, auch wenn seitdem nichts Neues kopiert wurde. Läuft bei jedem Öffnen der Tastatur. */
     fun expire(now: Long = System.currentTimeMillis()) {
         val cutoff = now - RETENTION_MS
@@ -230,6 +254,7 @@ class ClipboardStore(private val context: Context) {
 
     companion object {
         const val RETENTION_MS = 3600_000L
+        private const val KEY_CLEARED = "clip_cleared"
         /** So lange wird frisch Kopiertes oben in der Leiste zum Einfügen angeboten. */
         const val RECENT_MS = 180_000L
         /** Markierung für Passwörter u. Ä. (offiziell ab Android 13, viele Passwort-Apps setzen sie früher). */

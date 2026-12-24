@@ -486,14 +486,24 @@ class SettingsActivity : Activity() {
         switch("Animierte Emojis aus dem Netz laden", prefs.onlineAnimated) { prefs.onlineAnimated = it }
         switch("Getippte GIF-Suche an GIPHY erlauben", prefs.giphySearchAllowed) { prefs.giphySearchAllowed = it }
         button("Gelernte Wörter löschen") {
-            EngineHolder.get(this).clearUserData()
-            EmojiData.forgetLearned(this)
-            getSharedPreferences("settings", MODE_PRIVATE).edit()
-                .putLong("user_data_cleared", System.currentTimeMillis()).apply()
+            forgetWords(this)
             Toast.makeText(this, "Gelernte Wörter gelöscht", Toast.LENGTH_SHORT).show()
         }
+        button("Alles Persönliche löschen") {
+            android.app.AlertDialog.Builder(this)
+                .setTitle("Alles Persönliche löschen?")
+                .setMessage("Gelöscht werden gelernte Wörter, Emoji-Gewohnheiten, die Zwischenablage samt Angeheftetem, „Meine Daten“ und die Schlüssel für Groq und GIPHY. Einstellungen, eigene Sticker und Sprachmodelle bleiben.")
+                .setPositiveButton("Löschen") { _, _ ->
+                    wipePersonal(this)
+                    groqOk = null; giphyOk = null
+                    Toast.makeText(this, "Alles Persönliche gelöscht", Toast.LENGTH_SHORT).show()
+                    build()
+                }
+                .setNegativeButton("Abbrechen", null)
+                .show()
+        }
         button("Zwischenablage-Verlauf löschen") {
-            ClipboardStore(this).let { c -> c.items.toList().forEach { c.remove(it) } }
+            ClipboardStore(this).clearAll()
             Toast.makeText(this, "Zwischenablage-Verlauf gelöscht", Toast.LENGTH_SHORT).show()
         }
 
@@ -1012,4 +1022,19 @@ class SettingsActivity : Activity() {
         val GROQ = Regex("^gsk_[A-Za-z0-9]{20,}$")
         val GIPHY = Regex("^[A-Za-z0-9]{32}$")
     }
+}
+
+private fun forgetWords(c: android.content.Context) {
+    EngineHolder.get(c).clearUserData()
+    EmojiData.forgetLearned(c)
+    c.getSharedPreferences("settings", android.content.Context.MODE_PRIVATE).edit()
+        .putLong("user_data_cleared", System.currentTimeMillis()).apply()
+}
+
+/** Alles löschen, was die Tastatur über den Benutzer weiß. Einstellungen, Sticker und Sprachmodelle bleiben. */
+internal fun wipePersonal(c: android.content.Context) {
+    forgetWords(c)
+    ClipboardStore(c).clearAll()
+    PersonalData(c).clear()
+    Prefs(c).apply { groqKey = ""; giphyKey = ""; useGroq = false }
 }

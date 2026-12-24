@@ -58,6 +58,52 @@ class PrivacyTest {
         assertFalse(file.readText().contains("geheim"))
     }
 
+    private class TestBox(var kaputt: Boolean = false) : Geheim.Box {
+        override fun encrypt(plain: String) = if (kaputt) null else "x" + plain.reversed()
+        override fun decrypt(sealed: String) = if (kaputt) null else sealed.drop(1).reversed()
+    }
+
+    @Test fun accessKeysAreStoredEncryptedAndMigrated() {
+        val sp = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
+        val vorher = Geheim.box
+        val box = TestBox()
+        Geheim.box = box
+        try {
+            sp.edit().putString(Prefs.KEY_GROQ, "gsk_bestand").commit()          // so lag er bis 1.1.7 da
+            assertEquals("gsk_bestand", Prefs(context).groqKey)                   // übernommen ...
+            assertFalse(sp.all.values.any { it == "gsk_bestand" })                // ... und nicht mehr im Klartext
+            assertEquals("gsk_bestand", Prefs(context).groqKey)
+            Prefs(context).giphyKey = "  neuer-schluessel "
+            assertEquals("neuer-schluessel", Prefs(context).giphyKey)
+            assertFalse(sp.all.values.any { it.toString().contains("neuer-schluessel") })
+            Prefs(context).groqKey = ""
+            assertEquals("", Prefs(context).groqKey)
+            assertFalse(sp.all.keys.any { it.startsWith(Prefs.KEY_GROQ) })
+            // Keystore geht nicht: Der Schlüssel darf nicht verloren gehen
+            box.kaputt = true
+            Prefs(context).groqKey = "gsk_ohne_keystore"
+            assertEquals("gsk_ohne_keystore", Prefs(context).groqKey)
+            // Verschlüsselt, aber nicht mehr zu öffnen: leer statt Absturz
+            sp.edit().putString(Prefs.KEY_GIPHY + Geheim.SUFFIX, "xfremd").commit()
+            assertEquals("", Prefs(context).giphyKey)
+        } finally { Geheim.box = vorher }
+    }
+
+    @Test fun wipeRemovesEverythingPersonalAlsoFromTheRunningKeyboard() {
+        val laufend = ClipboardStore(context)                                     // die Tastatur, während man in den Einstellungen löscht
+        laufend.items += ClipboardStore.Item("angeheftet geheim", true, System.currentTimeMillis() - 1000)
+        PersonalData(context).add(PersonalData.Kind.EMAIL, "sepp@beispiel.de")
+        Prefs(context).groqKey = "gsk_weg"
+        wipePersonal(context)
+        laufend.capture()
+        assertTrue(laufend.items.isEmpty())
+        assertTrue(ClipboardStore(context).items.isEmpty())
+        assertTrue(PersonalData(context).entries.isEmpty())
+        assertEquals("", Prefs(context).groqKey)
+        val rest = context.filesDir.walkTopDown().filter { it.isFile && it.length() < 1_000_000 }.joinToString { it.readText() }
+        assertFalse(rest.contains("angeheftet geheim") || rest.contains("sepp@beispiel.de"))
+    }
+
     @Test fun modelChecksumIsComputedCorrectly() {
         val f = File(context.cacheDir, "abc.bin").apply { writeText("abc") }
         assertEquals("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad", OfflineWhisper.sha256(f))
