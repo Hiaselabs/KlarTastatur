@@ -373,7 +373,8 @@ class SettingsActivity : Activity() {
         } else {
             switch("Groq benutzen, wenn Internet da ist", prefs.useGroq) { prefs.useGroq = it; build() }
             hint(when {
-                !prefs.useGroq -> "Aus: Es wird nur auf dem Handy erkannt, auch mit Internet. Nichts wird verschickt."
+                !prefs.useGroq && hasOffline -> "Aus: Es wird nur auf dem Handy erkannt, auch mit Internet. Nichts wird verschickt."
+                !prefs.useGroq -> "Aus: Groq bekommt nichts. Ohne Offline-Modell hört die Spracherkennung des Handys zu, je nach Handy über das Internet. Lade oben ein Modell, dann bleibt alles auf dem Handy."
                 hasOffline -> "An: Mit Internet erkennt Groq. Ohne Internet – oder wenn Groq nicht antwortet – springt automatisch die Erkennung auf dem Handy ein."
                 else -> "An: Mit Internet erkennt Groq. Ohne Internet geht es nur mit der Spracherkennung des Handys – lade dafür oben die Offline-Erkennung."
             })
@@ -470,7 +471,7 @@ class SettingsActivity : Activity() {
         card("Datenschutz")
         body("Die Tastatur arbeitet auf dem Handy. Wortvorschläge, Rechtschreibung, Wischen, Emojis und die Offline-Spracherkennung brauchen kein Internet.")
         body("Ins Internet geht die App nur hierfür:\n" +
-            "• Groq: deine Sprachaufnahme (nur wenn eingeschaltet oder einzeln über ⚡ Online)\n" +
+            "• Groq: nur deine Sprachaufnahme, ohne gelernte Wörter (nur wenn eingeschaltet oder einzeln über ⚡ Online)\n" +
             "• GIPHY: deine GIF-Suche\n" +
             "• Animierte Emojis: welches Emoji du auswählst (Google)\n" +
             "• Spracherkennung des Handys: je nach Handy die Aufnahme (Google)\n" +
@@ -524,15 +525,15 @@ class SettingsActivity : Activity() {
     // ================================================================== Schlüssel
 
     /**
-     * Schlüssel aus der Zwischenablage übernehmen. Groq-Schlüssel sind eindeutig erkennbar („gsk_…“);
-     * GIPHY-Schlüssel nur, wenn gerade die GIPHY-Seite geöffnet wurde oder der Knopf gedrückt wird.
+     * Schlüssel aus der Zwischenablage übernehmen. Nur, wenn gerade die Schlüssel-Seite von
+     * hier aus geöffnet wurde oder der Knopf gedrückt wird, damit sich Groq oder GIPHY nie von selbst einschaltet.
      */
     private fun takeFromClipboard(force: String? = null): Boolean {
         val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
         val text = try {
             cm.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(this)?.toString()?.trim()
         } catch (_: Exception) { null } ?: return false
-        if (GROQ.matches(text) && force != "giphy" && text != prefs.groqKey && (force == "groq" || awaitingGroq || prefs.groqKey.isBlank())) {
+        if (GROQ.matches(text) && force != "giphy" && text != prefs.groqKey && (force == "groq" || awaitingGroq)) {
             prefs.groqKey = text
             prefs.useGroq = true
             awaitingGroq = false

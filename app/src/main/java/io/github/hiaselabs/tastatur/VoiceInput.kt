@@ -89,9 +89,9 @@ class VoiceInput(private val context: Context, private val prefs: Prefs) {
 
     /**
      * Welche Erkennung wird benutzt?
-     * 1. Groq, wenn eingeschaltet, ein Schlüssel da ist und Internet besteht
+     * 1. Groq, aber nur wenn eingeschaltet, ein Schlüssel da ist und Internet besteht
      * 2. sonst auf dem Handy (offline) – erst schnell, dann genau
-     * 3. sonst Groq (falls Schlüssel und Internet, aber kein Modell), zuletzt die Erkennung des Handys
+     * 3. sonst die Erkennung des Handys. Ist Groq ausgeschaltet, bekommt es nie eine Aufnahme.
      */
     /**
      * In Passwort- und Inkognito-Feldern: nur auf dem Handy erkennen. Nichts geht an Groq oder an die
@@ -101,12 +101,9 @@ class VoiceInput(private val context: Context, private val prefs: Prefs) {
 
     fun engine(): Engine {
         if (nurOffline) return Engine.OFFLINE
-        val hasKey = prefs.groqKey.isNotBlank()
-        val net = hasKey && isOnline()
         return when {
-            prefs.useGroq && net -> Engine.GROQ
+            prefs.useGroq && prefs.groqKey.isNotBlank() && isOnline() -> Engine.GROQ
             offline.ready() -> Engine.OFFLINE
-            net -> Engine.GROQ
             else -> Engine.ANDROID
         }
     }
@@ -127,7 +124,7 @@ class VoiceInput(private val context: Context, private val prefs: Prefs) {
      */
     private fun transcribeOffline(pcm: ByteArray, onFast: ((String, OfflineWhisper.Model) -> Unit)? = null): String? {
         val language = if (prefs.voiceLanguage == "auto") "auto" else prefs.voiceLanguage
-        val prompt = buildPrompt()
+        val prompt = buildPrompt(aufDemHandy = true)
         val seconds = pcm.size / 2 / 16000f
         val fastM = offline.fastest()
         val best = offline.installed() ?: return null
@@ -411,7 +408,7 @@ class VoiceInput(private val context: Context, private val prefs: Prefs) {
             field("response_format", "json")
             field("temperature", "0")
             if (prefs.voiceLanguage != "auto") field("language", prefs.voiceLanguage)
-            field("prompt", buildPrompt())
+            field("prompt", buildPrompt(aufDemHandy = false))
             o.write("--$boundary\r\nContent-Disposition: form-data; name=\"file\"; filename=\"audio.wav\"\r\nContent-Type: audio/wav\r\n\r\n".toByteArray())
             o.write(wav)
             o.write("\r\n--$boundary--\r\n".toByteArray())
@@ -425,10 +422,13 @@ class VoiceInput(private val context: Context, private val prefs: Prefs) {
         return JSONObject(body).optString("text", "")
     }
 
-    /** Der Prompt gibt Whisper Stil und eigene Wörter (Namen, Fachbegriffe) vor. */
-    private fun buildPrompt(): String {
+    /**
+     * Der Prompt gibt Whisper Stil und eigene Wörter (Namen, Fachbegriffe) vor. Die eigenen Wörter stammen aus
+     * Getipptem und bleiben deshalb auf dem Handy: Groq bekommt nur den festen Beispielsatz.
+     */
+    internal fun buildPrompt(aufDemHandy: Boolean): String {
         val base = "Hallo, das ist ein Diktat mit korrekter Rechtschreibung, Groß- und Kleinschreibung und Satzzeichen."
-        if (vocabulary.isEmpty()) return base
+        if (!aufDemHandy || vocabulary.isEmpty()) return base
         val words = vocabulary.take(60).joinToString(", ")
         return "$base Wörter: $words."
     }
@@ -445,6 +445,9 @@ class VoiceInput(private val context: Context, private val prefs: Prefs) {
     }
 
     // ------------------------------------------------------------- Android-Erkennung
+
+    /** Eigene (getippte) Wörter nur an die Erkennung auf dem Gerät geben; die normale kann ins Netz schicken. */
+    internal fun biasingWords(onDevice: Boolean): List<String> = if (onDevice) vocabulary.take(40) else emptyList()
 
     private var gotAnything = false
 
@@ -531,8 +534,9 @@ class VoiceInput(private val context: Context, private val prefs: Prefs) {
             if (attempt < 2 && Build.VERSION.SDK_INT >= 33) {
                 // Satzzeichen und Großschreibung automatisch; eigene Wörter (Namen) bevorzugen
                 putExtra(RecognizerIntent.EXTRA_ENABLE_FORMATTING, RecognizerIntent.FORMATTING_OPTIMIZE_QUALITY)
-                if (vocabulary.isNotEmpty()) {
-                    putStringArrayListExtra(RecognizerIntent.EXTRA_BIASING_STRINGS, ArrayList(vocabulary.take(40)))
+                val words = biasingWords(onDevice)
+                if (words.isNotEmpty()) {
+                    putStringArrayListExtra(RecognizerIntent.EXTRA_BIASING_STRINGS, ArrayList(words))
                 }
                 if (onDevice) {
                     // Dauerdiktat: Pausen beenden die Aufnahme nicht, Abschnitte kommen einzeln an

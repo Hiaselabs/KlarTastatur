@@ -104,7 +104,7 @@ class Prefs(context: Context) {
         get() = sp.getBoolean(KEY_ESZETT, false)
         set(v) = sp.edit().putBoolean(KEY_ESZETT, v).apply()
 
-    /** Diktieren: "auto" (erst offline, dann Groq, sonst Handy) oder "groq" (Groq bevorzugen). */
+    /** Diktieren: "auto" (offline, sonst Handy; nie Groq) oder "groq" (Groq bevorzugen). */
     var voiceEngine: String
         get() = sp.getString(KEY_VOICE_ENGINE, "auto") ?: "auto"
         set(v) = sp.edit().putString(KEY_VOICE_ENGINE, v).apply()

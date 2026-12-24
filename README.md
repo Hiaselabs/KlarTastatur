@@ -66,7 +66,7 @@ Eine dunkle, schlichte Android-Tastatur für Deutsch und Englisch. Sie bringt Ti
 ## Datenschutz
 
 - Alles, was du tippst, bleibt auf dem Handy. Wortvorschläge, Rechtschreibung, Wischen und das Offline-Diktat arbeiten ohne Internet.
-- Ins Internet geht die App nur, wenn du es auslöst: Modell-Download (huggingface.co), Groq-Diktat (eingeschaltet oder einzeln über ⚡ Online), GIPHY-Suche und animierte Emojis (jeweils abschaltbar bzw. erst nach Zustimmung). Dazu kommt die Update-Prüfung: beim Öffnen der Einstellungen eine Anfrage an GitHub, ohne Daten aus der App.
+- Ins Internet geht die App nur, wenn du es auslöst: Modell-Download (huggingface.co), Groq-Diktat (eingeschaltet oder einzeln über ⚡ Online), GIPHY-Suche und animierte Emojis (jeweils abschaltbar bzw. erst nach Zustimmung). Ohne Offline-Modell und ohne Groq übernimmt die Spracherkennung des Handys, die je nach Gerät das Internet nutzt. Gelernte Wörter gehen dabei nie mit, sie helfen nur der Erkennung auf dem Handy. Dazu kommt die Update-Prüfung: beim Öffnen der Einstellungen eine Anfrage an GitHub, ohne Daten aus der App.
 - In Passwortfeldern und im Inkognito-Modus wird nichts gelernt. Kopiertes wird nach einer Stunde gelöscht, Passwörter gar nicht gespeichert.
 - „Meine Daten“ liegen nur im privaten Speicher der App. Autofill-Vorschläge (Passwörter, Karten) zeigt die Tastatur nur an, ohne die Daten selbst zu sehen.
 - Gelernte Wörter und Zwischenablage lassen sich in den Einstellungen löschen. Cloud-Backups der App-Daten sind abgeschaltet.
