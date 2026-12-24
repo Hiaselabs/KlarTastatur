@@ -15,11 +15,14 @@ import java.net.URL
 class OfflineWhisper(context: Context) {
 
     /** Reihenfolge: genauestes zuerst. */
-    enum class Model(val file: String, val bytes: Long, val title: String, val size: String) {
+    enum class Model(val file: String, val bytes: Long, val title: String, val size: String, val sha256: String) {
         /** Whisper large-v3-turbo: am besten bei Geräuschen, Dialekt und undeutlicher Aussprache – aber langsam. */
-        TURBO("ggml-large-v3-turbo-q5_0.bin", 574_041_195L, "Sehr genau", "574 MB"),
-        SMALL("ggml-small-q5_1.bin", 190_085_487L, "Genau", "190 MB"),
-        BASE("ggml-base-q5_1.bin", 59_707_625L, "Schnell", "60 MB"),
+        TURBO("ggml-large-v3-turbo-q5_0.bin", 574_041_195L, "Sehr genau", "574 MB",
+            "394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2"),
+        SMALL("ggml-small-q5_1.bin", 190_085_487L, "Genau", "190 MB",
+            "ae85e4a935d7a567bd102fe55afc16bb595bdb618e11b2fc7591bc08120411bb"),
+        BASE("ggml-base-q5_1.bin", 59_707_625L, "Schnell", "60 MB",
+            "422f1ae452ade6f30a004d7e5c6a43195e4433bc370bf23fac9cc591f01a8898"),
     }
 
     private val dir = File(context.applicationContext.filesDir, "whisper").apply { mkdirs() }
@@ -120,6 +123,10 @@ class OfflineWhisper(context: Context) {
                 }
             }
             if (part.length() != m.bytes) return "Download unvollständig – bitte noch einmal antippen"
+            if (sha256(part) != m.sha256) {
+                part.delete()
+                return "Prüfsumme stimmt nicht, die Datei wurde verworfen. Bitte noch einmal laden"
+            }
             file(m).delete()
             if (!part.renameTo(file(m))) return "Konnte das Modell nicht speichern"
             null
@@ -132,6 +139,20 @@ class OfflineWhisper(context: Context) {
 
     companion object {
         const val BASE_URL = "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/"
+
+        /** SHA-256 einer Datei. Das Modell liest eine C++-Bibliothek ein, deshalb nur die bekannte Datei annehmen. */
+        internal fun sha256(f: File): String {
+            val md = java.security.MessageDigest.getInstance("SHA-256")
+            f.inputStream().use { input ->
+                val buf = ByteArray(256 * 1024)
+                while (true) {
+                    val n = input.read(buf)
+                    if (n < 0) break
+                    md.update(buf, 0, n)
+                }
+            }
+            return md.digest().joinToString("") { "%02x".format(it) }
+        }
     }
 }
 

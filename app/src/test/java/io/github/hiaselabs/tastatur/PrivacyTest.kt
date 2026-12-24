@@ -45,6 +45,25 @@ class PrivacyTest {
         assertTrue(v.biasingWords(onDevice = false).isEmpty())
     }
 
+    @Test fun copiedTextIsGoneAfterAnHourEvenWithoutNewCopy() {
+        val file = File(context.filesDir, "clipboard.json")
+        val store = ClipboardStore(context)
+        val now = System.currentTimeMillis()
+        store.items += ClipboardStore.Item("alt und geheim", false, now)
+        store.items += ClipboardStore.Item("angeheftet", true, now)
+        store.expire(now + ClipboardStore.RETENTION_MS / 2)
+        assertEquals(2, store.items.size)
+        store.expire(now + ClipboardStore.RETENTION_MS + 1000)
+        assertEquals(listOf("angeheftet"), store.items.map { it.text })
+        assertFalse(file.readText().contains("geheim"))
+    }
+
+    @Test fun modelChecksumIsComputedCorrectly() {
+        val f = File(context.cacheDir, "abc.bin").apply { writeText("abc") }
+        assertEquals("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad", OfflineWhisper.sha256(f))
+        for (m in OfflineWhisper.Model.entries) assertTrue(m.name, Regex("[0-9a-f]{64}").matches(m.sha256))
+    }
+
     @Test fun switchedOffGroqNeverGetsARecording() {
         online()
         val p = Prefs(context)

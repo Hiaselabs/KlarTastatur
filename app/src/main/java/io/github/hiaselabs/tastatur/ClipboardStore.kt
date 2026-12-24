@@ -70,6 +70,7 @@ class ClipboardStore(private val context: Context) {
      */
     fun capture(changed: Boolean = false): Boolean {
         if (!enabled) return false
+        expire()
         try {
             // Erst nur die Beschreibung (billig): gleicher Kopierzeitpunkt wie beim letzten Mal = nichts Neues
             val quick = try { cm.primaryClipDescription } catch (_: Exception) { null }
@@ -188,6 +189,12 @@ class ClipboardStore(private val context: Context) {
 
     private fun isSensitive(desc: ClipDescription): Boolean =
         try { desc.extras?.getBoolean(EXTRA_SENSITIVE) == true } catch (_: Exception) { false }
+
+    /** Abgelaufenes löschen, auch wenn seitdem nichts Neues kopiert wurde. Läuft bei jedem Öffnen der Tastatur. */
+    fun expire(now: Long = System.currentTimeMillis()) {
+        val cutoff = now - RETENTION_MS
+        if (items.removeAll { !it.pinned && it.time < cutoff }) save()
+    }
 
     private fun trim() {
         // Wie bei Gboard: Kopiertes bleibt eine Stunde, Angeheftetes dauerhaft
