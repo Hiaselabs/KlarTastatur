@@ -10,9 +10,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
-  id-token: write
-  attestations: write
+  contents: read
 
 concurrency:
   group: apk
@@ -29,45 +27,59 @@ jobs:
           distribution: temurin
           java-version: "17"
 
-      - name: Signaturschlüssel öffnen (stimmt das Passwort?)
-        env:
-          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-        run: |
-          if [ -z "$ANDROID_KEYSTORE_PASSWORD" ]; then
-            echo "::error title=Secret fehlt::Das Repository-Secret ANDROID_KEYSTORE_PASSWORD fehlt (Settings → Secrets and variables → Actions)."
-            exit 1
-          fi
-          KS="$RUNNER_TEMP/release.p12"
-          git fetch --depth=1 origin android-signing || { echo "::error::Der Branch android-signing mit dem Schlüssel fehlt."; exit 1; }
-          git show FETCH_HEAD:release.p12.enc > "$RUNNER_TEMP/release.p12.enc"
-          openssl enc -d -aes-256-cbc -pbkdf2 -iter 1000000 -in "$RUNNER_TEMP/release.p12.enc" -out "$KS" -pass env:ANDROID_KEYSTORE_PASSWORD \
-            || { echo "::error::Der Signaturschlüssel ließ sich nicht entschlüsseln. Stimmt ANDROID_KEYSTORE_PASSWORD noch?"; exit 1; }
-
       - name: Tests und APK bauen
         env:
           BUILD_NUMBER: ${{ github.run_number }}
         run: |
           chmod +x gradlew
           ./gradlew testDebugUnitTest assembleRelease --no-daemon
-          cp app/build/outputs/apk/release/app-release.apk KlarTastatur.apk
+          cp app/build/outputs/apk/release/app-release.apk roh.apk
 
-      - name: Mit eigenem Schlüssel signieren
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: roh
+          path: roh.apk
+          retention-days: 3
+
+  # Eigener Job: Nur hier gibt es den Signierschlüssel und Schreibrechte. Der Bau mit fremden Paketen sieht beides nicht.
+  veroeffentlichen:
+    needs: build
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: roh
+      - name: Signieren und prüfen
         env:
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ZERTIFIKAT: 58fdc99801a4c4c3a097030bf2a14f363ac7cae800803aee27c8cd5432d2b0e3
         run: |
-          set -eo pipefail
+          set -euo pipefail
+          [ -n "$ANDROID_KEYSTORE_PASSWORD" ] || { echo "::error title=Secret fehlt::Das Repository-Secret ANDROID_KEYSTORE_PASSWORD fehlt (Settings → Secrets and variables → Actions)."; exit 1; }
+          # Hier wird nie ein neuer Schlüssel erzeugt: Mit einem anderen ließe sich die installierte App nicht mehr aktualisieren.
+          git fetch -q --depth=1 origin android-signing || { echo "::error title=Schlüssel::Der Zweig android-signing mit dem Signierschlüssel fehlt. Es wird nichts veröffentlicht."; exit 1; }
+          KS="$RUNNER_TEMP/release.p12"; trap 'rm -f "$KS" "$KS.enc"' EXIT
+          git show FETCH_HEAD:release.p12.enc > "$KS.enc"
+          openssl enc -d -aes-256-cbc -pbkdf2 -iter 1000000 -in "$KS.enc" -out "$KS" -pass env:ANDROID_KEYSTORE_PASSWORD \
+            || { echo "::error::Der Signierschlüssel ließ sich nicht entschlüsseln. Stimmt ANDROID_KEYSTORE_PASSWORD noch?"; exit 1; }
           BT="$ANDROID_HOME/build-tools/$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -1)"
-          KS="$RUNNER_TEMP/release.p12"
-          "$BT/apksigner" sign --min-sdk-version 29 \
-            --ks "$KS" --ks-key-alias klartastatur --ks-pass env:ANDROID_KEYSTORE_PASSWORD \
-            --v1-signing-enabled false --v2-signing-enabled true --v3-signing-enabled true KlarTastatur.apk
-          rm -f "$KS" KlarTastatur.apk.idsig
-          "$BT/apksigner" verify --min-sdk-version 29 --verbose --print-certs KlarTastatur.apk
+          "$BT/zipalign" -f -P 16 4 roh.apk KlarTastatur.apk
+          "$BT/apksigner" sign --ks "$KS" --ks-key-alias klartastatur --ks-pass env:ANDROID_KEYSTORE_PASSWORD \
+            --v2-signing-enabled true --v3-signing-enabled true --v4-signing-enabled false KlarTastatur.apk
+          "$BT/apksigner" verify --print-certs KlarTastatur.apk | tee zert.txt
+          grep -q "$ZERTIFIKAT" zert.txt || { echo "::error title=Falscher Schlüssel::Das Zertifikat passt nicht zu den bisherigen Versionen. Es wird nichts veröffentlicht."; exit 1; }
+          "$BT/zipalign" -c -P 16 4 KlarTastatur.apk
           "$BT/aapt2" dump badging KlarTastatur.apk | head -1
           sha256sum KlarTastatur.apk > KlarTastatur.apk.sha256
+          { echo "### Signatur"; echo '```'; grep -E "DN|SHA-256" zert.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Herkunftsnachweis
-        if: github.ref == 'refs/heads/main'
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4
         with:
           subject-path: KlarTastatur.apk
@@ -78,7 +90,6 @@ jobs:
           path: KlarTastatur.apk
 
       - name: Release mit Versionsnummer veröffentlichen (danach fragt die App)
-        if: github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
