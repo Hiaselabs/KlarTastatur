@@ -392,6 +392,8 @@ class VoiceInput(private val context: Context, private val prefs: Prefs) {
     }
 
     private fun transcribe(wav: ByteArray): String {
+        // Letzte Sperre vor dem Netz: gilt auch, wenn das Feld erst während der Aufnahme gewechselt hat
+        if (nurOffline) throw java.io.IOException("nur offline")
         val boundary = "----KlarTastatur" + System.nanoTime()
         val conn = URL("https://api.groq.com/openai/v1/audio/transcriptions").openConnection() as HttpURLConnection
         conn.requestMethod = "POST"
@@ -458,6 +460,7 @@ class VoiceInput(private val context: Context, private val prefs: Prefs) {
      * Unterstützt das Handy eine Stufe nicht, wird automatisch die nächste genommen.
      */
     private fun startAndroid(attempt: Int = 0) {
+        if (nurOffline) { callback?.onError("Hier nur Offline-Diktat"); return }
         gotAnything = false
         val onDevice = attempt == 0 && Build.VERSION.SDK_INT >= 33 &&
             try { SpeechRecognizer.isOnDeviceRecognitionAvailable(context) } catch (_: Exception) { false }

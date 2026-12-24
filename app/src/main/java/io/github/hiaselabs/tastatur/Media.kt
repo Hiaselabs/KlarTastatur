@@ -34,6 +34,11 @@ class GiphyClient(private val prefs: Prefs) {
 
     fun hasKey() = prefs.giphyKey.isNotBlank()
 
+    /** Darf ein getipptes Suchwort an GIPHY gehen? Wird einmal gefragt. */
+    var searchAllowed: Boolean
+        get() = prefs.giphySearchAllowed
+        set(v) { prefs.giphySearchAllowed = v }
+
     private val results = HashMap<String, Pair<Long, List<Item>>>()
 
     /** Ergebnis schon im Speicher? (dann ohne Warten anzeigen) */
@@ -85,7 +90,14 @@ class GiphyClient(private val prefs: Prefs) {
 }
 
 object Net {
+    /**
+     * Passwort- oder Inkognito-Feld: Solange es offen ist, lädt die Tastatur gar nichts aus dem Netz
+     * (keine GIFs, Trends oder animierten Emojis). Setzt der KeyboardService je Feld.
+     */
+    @Volatile var gesperrt = false
+
     fun get(url: String): ByteArray {
+        if (gesperrt) throw java.io.IOException("In Passwort- und Inkognito-Feldern bleibt die Tastatur offline")
         val c = URL(url).openConnection() as HttpURLConnection
         c.connectTimeout = 10000
         c.readTimeout = 20000

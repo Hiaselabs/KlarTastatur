@@ -3,8 +3,13 @@ package io.github.hiaselabs.tastatur
 import android.content.Context
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
+import android.text.InputType
+import android.view.inputmethod.EditorInfo
+import android.widget.TextView
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -13,6 +18,9 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowNetworkCapabilities
+import org.robolectric.util.ReflectionHelpers
+import java.io.File
+import java.io.IOException
 
 /** Getippter Text darf das Handy nie ungefragt verlassen. */
 @RunWith(RobolectricTestRunner::class)
@@ -51,5 +59,65 @@ class PrivacyTest {
         p.useGroq = true
         v.nurOffline = true
         assertEquals(VoiceInput.Engine.OFFLINE, v.engine())
+    }
+
+    private val text = InputType.TYPE_CLASS_TEXT
+
+    @After fun reset() { Net.gesperrt = false }
+
+    @Test fun passwordAndIncognitoFieldsAreFullyOffline() {
+        for (type in listOf(
+            text or InputType.TYPE_TEXT_VARIATION_PASSWORD,
+            text or InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD,
+            text or InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD,
+            InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_PASSWORD,
+        )) {
+            Net.gesperrt = false
+            val h = KeyboardHarness(type)
+            assertTrue("Feld $type", Net.gesperrt)
+            assertTrue(h.field<VoiceInput>("voice").nurOffline)
+            assertFalse(h.field<SuggestionEngine>("engine").learning)
+        }
+        val h = KeyboardHarness(text)
+        assertFalse(Net.gesperrt)
+        h.service.onStartInputView(EditorInfo().apply {
+            inputType = text
+            imeOptions = EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
+        }, false)
+        assertTrue("Inkognito", Net.gesperrt)
+        // Zurück im normalen Feld geht alles wieder
+        h.service.onStartInputView(EditorInfo().apply { inputType = text }, false)
+        assertFalse(Net.gesperrt)
+    }
+
+    @Test fun lockedNetNeverConnects() {
+        Net.gesperrt = true
+        val e = assertThrows(IOException::class.java) { Net.get("https://api.giphy.com/v1/gifs/trending") }
+        assertTrue(e.message!!.contains("offline"))
+    }
+
+    @Test fun typedSearchWordNeedsConsent() {
+        val h = KeyboardHarness { it.giphyKey = "test"; it.giphySearchAllowed = false }
+        Net.gesperrt = true // im Test nie wirklich verbinden
+        h.tap(KeyType.EMOJI)
+        val panel = h.field<MediaPanel>("mediaPanel")
+        Net.gesperrt = false
+        panel.search(MediaPanel.Tab.GIF, "geheim")
+        Net.gesperrt = true
+        assertFalse(h.prefs.giphySearchAllowed)
+        assertEquals(null, ReflectionHelpers.getField<String?>(panel, "gifQuery"))
+        val status = ReflectionHelpers.getField<TextView>(panel, "status")
+        assertTrue(status.text.contains("GIPHY"))
+        status.performClick()
+        assertTrue(h.prefs.giphySearchAllowed)
+        assertEquals("geheim", ReflectionHelpers.getField<String?>(panel, "gifQuery"))
+    }
+
+    /** Neue Stellen, die ins Netz gehen, fallen hier auf und müssen bewusst eingetragen werden. */
+    @Test fun onlyKnownPlacesOpenConnections() {
+        val found = File("src/main/java").walkTopDown().filter { it.isFile }
+            .filter { f -> f.readText().let { "openConnection(" in it || "Socket(" in it || "WebView(" in it } }
+            .map { it.name }.toSortedSet()
+        assertEquals(sortedSetOf("Media.kt", "OfflineWhisper.kt", "SettingsActivity.kt", "Updater.java", "VoiceInput.kt"), found)
     }
 }

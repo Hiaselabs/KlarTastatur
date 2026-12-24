@@ -352,7 +352,11 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener, VoiceInput.
         manager = if (prefs.managerButton && (managerFull || fieldDataKind == PersonalData.Kind.EMAIL)) PasswordManagers.current(this) else null
         // Passwort- und Inkognito-Felder: Diktat nur auf dem Handy, nichts geht ins Netz
         val inkognito = info.imeOptions and EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING != 0
-        voice.nurOffline = field == FieldKind.PASSWORD || zahlenPasswort || inkognito
+        val passwort = field == FieldKind.PASSWORD || zahlenPasswort
+        voice.nurOffline = passwort || inkognito
+        Net.gesperrt = voice.nurOffline
+        // Passwörter nie lernen, egal was die App sonst meldet
+        if (passwort) engine.learning = false
         // Viele Webseiten melden „keine Vorschläge“ (z. B. autocomplete=off). Wie Gboard trotzdem anbieten,
         // wenn gewünscht – nie aber in Passwort-, E-Mail- oder Adressfeldern.
         val appWantsNone = info.inputType and InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS != 0
