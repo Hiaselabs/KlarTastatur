@@ -93,11 +93,12 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          NL=$'\n'
           V="1.1.${{ github.run_number }}"
           if gh release view "v$V" >/dev/null 2>&1; then
             gh release upload "v$V" KlarTastatur.apk KlarTastatur.apk.sha256 --clobber
           else
             gh release create "v$V" KlarTastatur.apk KlarTastatur.apk.sha256 --target "${GITHUB_SHA}" --title "KlarTastatur $V" \
-              --notes "Automatisch gebaut aus ${GITHUB_SHA::7}. Einfach über die installierte App drüberinstallieren, gelernte Wörter und Einstellungen bleiben erhalten." \
+              --notes "Automatisch gebaut aus ${GITHUB_SHA::7}. Einfach über die installierte App drüberinstallieren, gelernte Wörter und Einstellungen bleiben erhalten.${NL}${NL}Passt über installierte Apps mit Schlüssel (SHA-256): 58fdc99801a4c4c3a097030bf2a14f363ac7cae800803aee27c8cd5432d2b0e3" \
               --latest
           fi
