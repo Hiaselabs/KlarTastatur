@@ -18,6 +18,11 @@ android {
         versionCode = 200 + runNo
         versionName = "1.1.$runNo"
 
+        // GIF-Dienst KLIPY: Schlüssel der App aus dem Repository-Secret KLIPY_KEY. Ohne ihn nimmt die App
+        // Wikimedia Commons (offen, ohne Schlüssel). In der fertigen APK ist er wie bei jeder App auslesbar.
+        val klipy = System.getenv("KLIPY_KEY").orEmpty().filter { it.isLetterOrDigit() || it in "-_" }
+        buildConfigField("String", "KLIPY_KEY", "\"$klipy\"")
+
         // Offline-Spracherkennung (whisper.cpp) für 64-Bit-ARM – das sind praktisch alle aktuellen Handys
         ndk { abiFilters += "arm64-v8a" }
         externalNativeBuild {
@@ -33,6 +38,8 @@ android {
             signingConfig = signingConfigs.getByName("debug")
         }
     }
+
+    buildFeatures { buildConfig = true }
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17

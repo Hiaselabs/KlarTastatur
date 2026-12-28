@@ -19,7 +19,9 @@ Eine dunkle, schlichte Android-Tastatur für Deutsch und Englisch. Sie bringt Ti
 - **Text zu Emoji, ohne Internet:** Passende Emojis erscheinen in der Vorschlagsleiste, auch für Wendungen („Gute Nacht“ → 😴, „Alles Gute zum Geburtstag“ → 🎂), gebeugte und zusammengesetzte Wörter („gefeiert“ → 🥳, „Lieblingspizza“ → 🍕) und Smileys aus Zeichen („:)“ → 🙂). Standardmäßig ersetzt das Emoji das Wort („Geige“ → 🎻, abschaltbar), bei Wendungen bleibt der Text stehen. Die Tastatur merkt sich, welches Emoji du nach einem Wort benutzt. Langer Druck auf das Emoji lässt dich im Einzelfall wählen: „Geige 🎻“, nur „🎻“ oder mehr passende Emojis.
 - **Alle Emojis** in den Gruppen und der Reihenfolge von Gboard. Suche auf Deutsch und Englisch, Hauttöne per langem Druck (die Wahl wird gemerkt). Emojis, die das Handy nicht darstellen kann, werden ausgeblendet.
 - **Animierte Emojis:** Die 60 beliebtesten stecken in der App, bewegen sich schon in der Übersicht und werden ohne Internet als GIF gesendet. Weitere werden nach Zustimmung geladen.
-- **GIFs aus Filmen und Memes** kommen von GIPHY und brauchen einen kostenlosen Schlüssel. Mit Schlüssel werden die Trend-GIFs beim Öffnen des Emoji-Bereichs schon vorgeladen. Dazu eigene Sticker aus der Galerie und Emoji-Sticker. Eigene Sticker und die eingebauten animierten Emojis lassen sich in den Einstellungen in die Galerie speichern (Ordner „KlarTastatur“).
+- **GIFs ohne Konto und ohne Schlüssel:** Standard ist Wikimedia Commons, eine offene Quelle mit frei lizenzierten GIFs (Tiere, Tanzen, alte Filme, kaum Memes). Wird die App mit einem KLIPY-Schlüssel gebaut (Repository-Secret `KLIPY_KEY`), kommen die GIFs mit Filmen, Memes und Trends von KLIPY. Geladen wird erst nach Zustimmung.
+- **Suche mit deutschen Wörtern:** Emojis finden sich auch über Alltagswörter („Trüffel“, „Semmel“, „Schwammerl“), mit Tippfehlern und in zusammengesetzten Wörtern. Die Treffer stehen schon beim Tippen über der Tastatur.
+- **Sticker:** eigene Sticker aus der Galerie und Emoji-Sticker. Eigene Sticker und die eingebauten animierten Emojis lassen sich in den Einstellungen in die Galerie speichern (Ordner „KlarTastatur“).
 
 **Werkzeugleiste** (bei leerem Feld sichtbar, sonst über das K-Zeichen oben links)
 - **Zwischenablage:** Verlauf mit Anheften. Passwörter werden nicht gespeichert.
@@ -66,9 +68,9 @@ Eine dunkle, schlichte Android-Tastatur für Deutsch und Englisch. Sie bringt Ti
 ## Datenschutz
 
 - Alles, was du tippst, bleibt auf dem Handy. Wortvorschläge, Rechtschreibung, Wischen und das Offline-Diktat arbeiten ohne Internet.
-- Die Schlüssel für Groq und GIPHY liegen verschlüsselt auf dem Handy (Android Keystore). „Alles Persönliche löschen“ in den Einstellungen entfernt Wörter, Zwischenablage, „Meine Daten“ und Schlüssel auf einmal.
-- Ins Internet geht die App nur, wenn du es auslöst: Modell-Download (huggingface.co), Groq-Diktat (eingeschaltet oder einzeln über ⚡ Online), GIPHY-Suche und animierte Emojis (jeweils abschaltbar bzw. erst nach Zustimmung). Ohne Offline-Modell und ohne Groq übernimmt die Spracherkennung des Handys, die je nach Gerät das Internet nutzt. Gelernte Wörter gehen dabei nie mit, sie helfen nur der Erkennung auf dem Handy. Dazu kommt die Update-Prüfung: beim Öffnen der Einstellungen eine Anfrage an GitHub, ohne Daten aus der App.
-- **Getippter Text verlässt das Handy nicht.** Einzige Ausnahme ist das Wort, das du selbst in die GIF- oder Sticker-Suche eingibst. Es geht an GIPHY, und erst, wenn du dem einmal zugestimmt hast (in den Einstellungen widerrufbar).
+- Der Groq-Schlüssel liegt verschlüsselt auf dem Handy (Android Keystore). „Alles Persönliche löschen“ in den Einstellungen entfernt Wörter, Zwischenablage, „Meine Daten“ und Schlüssel auf einmal.
+- Ins Internet geht die App nur, wenn du es auslöst: Modell-Download (huggingface.co), Groq-Diktat (eingeschaltet oder einzeln über ⚡ Online), GIF-Suche und animierte Emojis (jeweils abschaltbar bzw. erst nach Zustimmung). Ohne Offline-Modell und ohne Groq übernimmt die Spracherkennung des Handys, die je nach Gerät das Internet nutzt. Gelernte Wörter gehen dabei nie mit, sie helfen nur der Erkennung auf dem Handy. Dazu kommt die Update-Prüfung: beim Öffnen der Einstellungen eine Anfrage an GitHub, ohne Daten aus der App.
+- **Getippter Text verlässt das Handy nicht.** Einzige Ausnahme ist das Wort, das du selbst in die GIF- oder Sticker-Suche eingibst. Es geht an die GIF-Quelle (Wikimedia Commons oder KLIPY), und erst, wenn du dem einmal zugestimmt hast (in den Einstellungen widerrufbar).
 - **In Passwort- und Inkognito-Feldern ist die Tastatur ganz offline:** kein Groq, keine Spracherkennung des Handys, keine GIFs, Trends oder nachgeladenen Emojis. Diktieren geht dort nur mit Offline-Modell.
 - In Passwortfeldern und im Inkognito-Modus wird nichts gelernt. Kopiertes wird nach einer Stunde gelöscht, Passwörter gar nicht gespeichert.
 - „Meine Daten“ liegen nur im privaten Speicher der App. Autofill-Vorschläge (Passwörter, Karten) zeigt die Tastatur nur an, ohne die Daten selbst zu sehen.
@@ -92,7 +94,7 @@ Treffhilfe bei simuliertem ungenauem Tippen: 6,5 % falsche Tasten ohne, 2,6 % be
 1. Auf dem Handy die neueste APK herunterladen: **[Releases → Latest](https://github.com/Hiaselabs/KlarTastatur/releases/latest) → `KlarTastatur.apk`**. Jeder Push auf main baut automatisch eine neue Version `1.1.<Build-Nummer>` (GitHub Actions).
 2. Die APK öffnen. Wenn Android fragt, die Installation aus dieser Quelle erlauben.
 3. Die App „KlarTastatur“ öffnen und den drei Schritten folgen: Tastatur aktivieren, auswählen, Mikrofon erlauben.
-4. Optional: Für die genauere Spracherkennung auf [console.groq.com/keys](https://console.groq.com/keys) einen kostenlosen Schlüssel erstellen und kopieren, für GIFs entsprechend auf [developers.giphy.com](https://developers.giphy.com/dashboard/). Zurück in der App wird der kopierte Schlüssel automatisch übernommen.
+4. Optional: Für die genauere Spracherkennung auf [console.groq.com/keys](https://console.groq.com/keys) einen kostenlosen Schlüssel erstellen und kopieren. Zurück in der App wird der kopierte Schlüssel automatisch übernommen.
 
 **Updates in der App:** Beim Öffnen der Einstellungen fragt die App GitHub nach der neuesten Version und zeigt „Version X ist da“ mit „Jetzt aktualisieren“ und „Im Browser laden“. Vor dem Installieren prüft sie App, Version und Signatur.
 

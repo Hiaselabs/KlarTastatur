@@ -59,6 +59,8 @@ object EmojiData {
         for ((g, e) in if (canCheckGlyphs) supported else all) lists[g] += e
         categories = GROUPS.mapIndexed { i, (icon, name) -> Category(icon, name, lists[i]) }
 
+        index = buildIndex(context)
+
         val map = HashMap<String, String>(6000)
         context.assets.open("emoji_words.tsv").bufferedReader(Charsets.UTF_8).useLines { lines ->
             for (line in lines) {
@@ -247,22 +249,134 @@ object EmojiData {
     /** Emoji-Vorschlag beim Tippen („danke“ -> 🙏, „pizza“ -> 🍕). */
     fun suggestionFor(word: String): String? = lookupWord(word)
 
-    /** Suche nach Namen und Suchwörtern (Deutsch und Englisch). */
-    fun search(query: String, limit: Int = 80): List<Emoji> {
-        val q = query.trim().lowercase()
-        if (q.isEmpty()) return emptyList()
-        val first = ArrayList<Emoji>()
-        val rest = ArrayList<Emoji>()
+    /** Ein Suchwort zu einem Emoji. [weight]: 3 Name, 2 eigenes deutsches Wort, 1 Suchwort, 0 Teil davon. */
+    private class Term(val emoji: Emoji, val word: String, val weight: Int)
+
+    @Volatile private var index: List<Term> = emptyList()
+
+    /** Schreibweisen angleichen: „Trüffel“, „trueffel“ und „truffel“ sind dasselbe. */
+    fun fold(s: String): String {
+        val sb = StringBuilder(s.length)
+        for (c in s.lowercase()) when (c) {
+            'ß' -> sb.append("ss")
+            'ä' -> sb.append('a')
+            'ö' -> sb.append('o')
+            'ü' -> sb.append('u')
+            'é' -> sb.append('e')
+            else -> sb.append(c)
+        }
+        return sb.toString().replace("ae", "a").replace("oe", "o").replace("ue", "u")
+    }
+
+    /** Englischer Name zu einem deutschen Wort („Regenbogen“ -> rainbow), wenn ein Emoji genau so heißt. */
+    fun englishFor(word: String): String? {
+        val w = fold(word.trim())
+        val e = index.firstOrNull { it.weight == 3 && it.word == w }?.emoji ?: return null
+        val parts = e.keywords.split('|')
+        // Erst deutscher Name und sortierte deutsche Suchwörter, der englische Name bricht die Sortierung
+        for (i in 2 until parts.size) if (parts[i] < parts[i - 1]) return parts[i]
+        return null
+    }
+
+    private fun buildIndex(context: Context): List<Term> {
+        val out = ArrayList<Term>(25_000)
+        val byText = HashMap<String, Emoji>()
+        val alternates = HashMap<String, Emoji>()
         for (c in categories) for (e in c.emojis) {
-            val k = e.keywords
-            when {
-                k.startsWith(q) -> first += e                                   // der Name beginnt so
-                k.contains("|$q") || k.contains(" $q") -> rest += e             // ein Suchwort beginnt so
+            byText.putIfAbsent(e.text, e)
+            for (a in e.alternates) alternates.putIfAbsent(a, e)
+            e.keywords.split('|').forEachIndexed { i, raw ->
+                val w = fold(raw.trim())
+                if (w.isEmpty()) return@forEachIndexed
+                val weight = if (i == 0) 3 else 1
+                out += Term(e, w, weight)
+                if (' ' in w || '-' in w) {
+                    for (part in w.split(' ', '-')) if (part.length > 1) out += Term(e, part, if (i == 0) 2 else 0)
+                }
             }
         }
+        try {
+            context.assets.open("emoji_synonyme.tsv").bufferedReader(Charsets.UTF_8).useLines { lines ->
+                for (line in lines) {
+                    val t = line.indexOf('\t')
+                    if (t <= 0) continue
+                    line.substring(0, t).split(' ').forEachIndexed { i, text ->
+                        // Varianten („Oma“ 👵) stehen in der Liste nur unter ihrem Haupt-Emoji
+                        val e = byText[text] ?: alternates[text]?.let { Emoji(text, false, emptyList(), it.keywords) }
+                            ?.also { byText[text] = it } ?: return@forEachIndexed
+                        for (w in line.substring(t + 1).split(' ')) if (w.isNotEmpty()) out += Term(e, fold(w), if (i == 0) 2 else 1)
+                    }
+                }
+            }
+        } catch (_: Exception) { }
+        return out
+    }
+
+    /**
+     * Suche nach Namen und Suchwörtern (Deutsch und Englisch), dazu eigene deutsche Wörter („Trüffel“, „Semmel“).
+     * Erst genaue Treffer und Wortanfänge; findet sich nichts, auch Tippfehler und zusammengesetzte Wörter.
+     */
+    fun search(query: String, limit: Int = 80): List<Emoji> {
+        val tokens = fold(query.trim()).split(' ').filter { it.isNotEmpty() }
+        if (tokens.isEmpty()) return emptyList()
         // Bester Treffer aus der Text-Erkennung zuerst („liebe“ -> ❤️)
-        val top = lookupWord(q)?.let { t -> categories.firstNotNullOfOrNull { c -> c.emojis.firstOrNull { it.text == t } } ?: Emoji(t, false, emptyList(), "") }
-        return (listOfNotNull(top) + first + rest).distinctBy { it.text }.take(limit)
+        val top = lookupWord(query.trim())?.let { t ->
+            categories.firstNotNullOfOrNull { c -> c.emojis.firstOrNull { it.text == t } } ?: Emoji(t, false, emptyList(), "")
+        }
+        for (loose in listOf(false, true)) {
+            var scores: Map<Emoji, Int>? = null
+            for (t in tokens) {
+                val m = match(t, loose)
+                val before = scores
+                scores = if (before == null) m else before.filterKeys { it in m }.mapValues { (e, v) -> v + m.getValue(e) }
+            }
+            val found = scores.orEmpty()
+            if (found.isEmpty()) continue
+            // Stabil sortiert: bei gleicher Wertung gilt die Reihenfolge der Emoji-Liste
+            val sorted = found.entries.sortedByDescending { it.value }.map { it.key }
+            return (listOfNotNull(top) + sorted).distinctBy { it.text }.take(limit)
+        }
+        return listOfNotNull(top)
+    }
+
+    private fun match(t: String, loose: Boolean): Map<Emoji, Int> {
+        val best = LinkedHashMap<Emoji, Int>()
+        for (x in index) {
+            val w = x.word
+            var s = when {
+                w == t -> 100 + x.weight * 5
+                w.startsWith(t) -> 60 + x.weight * 5 - minOf(w.length - t.length, 10)
+                t.length >= 4 && w.contains(t) -> 25 + x.weight
+                else -> 0
+            }
+            if (s == 0 && loose && t.length >= 4) {
+                val max = if (t.length >= 8) 2 else 1
+                if (w.isNotEmpty() && w[0] == t[0] && kotlin.math.abs(w.length - t.length) <= max) {
+                    val d = distance(t, w)
+                    if (d <= max) s = 20 - d * 5 + x.weight
+                }
+                // „trüffelpasta“ -> Trüffel und Pasta
+                if (s == 0 && w.length >= 4 && x.weight >= 1 && t.length > w.length + 2 && (t.endsWith(w) || t.startsWith(w))) {
+                    s = 15 + minOf(w.length, 8)
+                }
+            }
+            if (s > (best[x.emoji] ?: 0)) best[x.emoji] = s
+        }
+        return best
+    }
+
+    /** Zahl der Tippfehler zwischen zwei Wörtern. */
+    private fun distance(a: String, b: String): Int {
+        var prev = IntArray(b.length + 1) { it }
+        for (i in 1..a.length) {
+            val cur = IntArray(b.length + 1)
+            cur[0] = i
+            for (j in 1..b.length) {
+                cur[j] = minOf(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + if (a[i - 1] == b[j - 1]) 0 else 1)
+            }
+            prev = cur
+        }
+        return prev[b.length]
     }
 
     /** Emojis, die es als Animation gibt (Noto Animated Emoji). */

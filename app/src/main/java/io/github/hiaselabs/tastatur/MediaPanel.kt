@@ -25,24 +25,24 @@ import java.io.File
 class MediaPanel(
     context: Context,
     private val theme: KeyboardTheme,
-    private val giphy: GiphyClient,
+    private val gifs: GifClient,
     private val stickers: StickerStore,
     private val host: Host,
 ) : LinearLayout(context) {
 
     enum class Tab { EMOJI, GIF, STICKER }
-    private enum class StickerSource { ANIMATED, EMOJI, OWN, GIPHY }
+    private enum class StickerSource { ANIMATED, EMOJI, OWN, ONLINE }
 
     interface Host {
         fun commitEmoji(e: String)
-        fun commitGif(item: GiphyClient.Item, sticker: Boolean)
+        fun commitGif(item: GifClient.Item, sticker: Boolean)
         fun commitStickerFile(f: File)
         fun commitEmojiSticker(e: String)
         /** Animiertes Emoji als GIF senden (funktioniert ohne Schlüssel). */
         fun commitAnimatedEmoji(e: String)
         fun deleteChar()
         fun backToKeyboard()
-        fun startSearch(tab: Tab)
+        fun startSearch(tab: Tab, query: String = "")
         fun openSettings(page: String)
         fun haptic(v: View)
     }
@@ -70,13 +70,15 @@ class MediaPanel(
     /** Zeile, bei der jede Gruppe der unteren Leiste beginnt (0 = zuletzt verwendet). */
     private var sectionStart = IntArray(0)
     private var columns = 8
-    private var gifItems: List<GiphyClient.Item> = emptyList()
+    private var gifItems: List<GifClient.Item> = emptyList()
     private var ownItems: List<File> = emptyList()
     /** Große Emojis im Raster (Emoji-Sticker oder animierte Emojis). */
     private var glyphItems: List<String> = emptyList()
     private var glyphAnimated = false
 
     private val tabViews = HashMap<Tab, TextView>()
+    private val searchField = TextView(context)
+    private val searchClear = TextView(context)
     private val emojiList = android.widget.ListView(context)
     private val variantRow = LinearLayout(context)
     private val variantScroll = HorizontalScrollView(context)
@@ -97,6 +99,7 @@ class MediaPanel(
         emojiList.visibility = if (t == Tab.EMOJI) VISIBLE else GONE
         mediaBox.visibility = if (t == Tab.EMOJI) GONE else VISIBLE
         emojiCats.visibility = if (t == Tab.EMOJI) VISIBLE else INVISIBLE
+        updateSearchField()
         when (t) {
             Tab.EMOJI -> if (emojiQuery != null) showEmojiSearch() else showAllEmojis(emojiCategory)
             Tab.GIF -> showGifs()
@@ -107,14 +110,14 @@ class MediaPanel(
     /** Ergebnis der Suche aus der Tastatur. */
     fun search(t: Tab, query: String) {
         val q = query.trim().ifEmpty { null }
-        if (t != Tab.EMOJI && q != null && giphy.hasKey() && !Net.gesperrt && !giphy.searchAllowed) {
+        if (t != Tab.EMOJI && q != null && !Net.gesperrt && !gifs.allowed) {
             // Datenschutz: Getipptes geht nie ungefragt ins Netz
             select(t)
             loadToken++
             ownItems = emptyList(); gifItems = emptyList(); glyphItems = emptyList()
             mediaAdapter.notifyDataSetChanged()
-            askConsent("Dein Suchwort „$q“ geht an den GIF-Dienst GIPHY. Sonst wird nichts übertragen, was du tippst. Tippe hier, um die GIF-Suche zu erlauben.") {
-                giphy.searchAllowed = true
+            askConsent("Dein Suchwort „$q“ geht an ${gifs.source.title}. Sonst wird nichts übertragen, was du tippst. Tippe hier, um die GIF-Suche zu erlauben.") {
+                gifs.allowed = true
                 search(t, query)
             }
             return
@@ -122,14 +125,44 @@ class MediaPanel(
         when (t) {
             Tab.EMOJI -> emojiQuery = q
             Tab.GIF -> gifQuery = q
-            Tab.STICKER -> { stickerQuery = q; stickerSource = StickerSource.GIPHY }
+            Tab.STICKER -> { stickerQuery = q; stickerSource = StickerSource.ONLINE }
         }
         select(t)
     }
 
-    /** Beim Öffnen: Trend-GIFs schon vorladen, wenn ein GIPHY-Schlüssel eingerichtet ist. */
+    /** Was gerade gesucht wird (steht im Suchfeld). */
+    private fun activeQuery(): String? = when (tab) {
+        Tab.EMOJI -> emojiQuery
+        Tab.GIF -> gifQuery
+        Tab.STICKER -> if (stickerSource == StickerSource.ONLINE) stickerQuery else null
+    }
+
+    /** Sticker aus dem Netz gibt es nicht bei jeder Quelle – dann sucht das Feld Emojis. */
+    private fun searchTab(): Tab = if (tab == Tab.STICKER && !gifs.hasStickers) Tab.EMOJI else tab
+
+    private fun updateSearchField() {
+        val q = activeQuery()
+        searchField.text = "🔍 " + (q ?: when (searchTab()) {
+            Tab.EMOJI -> "Emojis suchen"
+            Tab.GIF -> gifs.source.placeholder
+            Tab.STICKER -> if (gifs.source == GifClient.Source.KLIPY) gifs.source.placeholder else "Sticker suchen"
+        })
+        searchField.setTextColor(if (q == null) theme.hint else theme.text)
+        searchClear.visibility = if (q == null) GONE else VISIBLE
+    }
+
+    private fun clearSearch() {
+        when (tab) {
+            Tab.EMOJI -> emojiQuery = null
+            Tab.GIF -> gifQuery = null
+            Tab.STICKER -> stickerQuery = null
+        }
+        select(tab)
+    }
+
+    /** Beim Öffnen: Trend-GIFs schon vorladen, wenn GIFs aus dem Netz erlaubt sind. */
     fun prefetch() {
-        if (giphy.hasKey() && !Net.gesperrt) ImageLoader.run { giphy.prefetchTrending() }
+        if (gifs.allowed && !Net.gesperrt) ImageLoader.run { gifs.prefetchTrending() }
     }
 
     fun refreshRecents() {
@@ -225,17 +258,22 @@ class MediaPanel(
 
     private fun showGifs() {
         chipRow.removeAllViews()
-        if (!giphy.hasKey()) {
-            // Ohne GIPHY-Schlüssel: animierte Emojis funktionieren sofort
+        if (!gifs.allowed) {
+            // Vor der Zustimmung geht nichts ins Netz: eingebaute animierte Emojis zeigen
             addChip("✨ Animierte Emojis", true) {}
-            addChip("＋ GIFs aus Filmen und Memes", false) { host.openSettings(SettingsActivity.PAGE_MEDIA) }
             showAnimated(null)
+            askConsent("🌐 GIFs aus dem Netz einschalten (hier tippen)\nKein Konto nötig. An ${gifs.source.title} gehen nur dein Suchwort und wie bei jeder Webseite deine IP-Adresse.") {
+                gifs.allowed = true
+                select(Tab.GIF)
+            }
             return
         }
-        addChip("🔍 " + (gifQuery ?: "GIFs suchen"), gifQuery != null) { host.startSearch(Tab.GIF) }
-        addChip("🔥 Trends", gifQuery == null) { gifQuery = null; select(Tab.GIF) }
-        for (q in GIF_TOPICS) addChip(q, gifQuery == q) { gifQuery = q; select(Tab.GIF) }
-        loadGiphy("gifs", gifQuery)
+        val topics = if (gifs.hasTrending) GIF_TOPICS else GifClient.COMMONS_TOPICS.keys.toList()
+        if (gifs.hasTrending) addChip("🔥 Trends", gifQuery == null) { gifQuery = null; select(Tab.GIF) }
+        // Ohne Trends beginnt die Übersicht mit dem ersten Thema
+        val shown = gifQuery ?: if (gifs.hasTrending) null else topics.first()
+        for (q in topics) addChip(q, shown == q) { gifQuery = q; select(Tab.GIF) }
+        loadOnline("gifs", shown)
     }
 
     private fun showAnimated(hint: String?) {
@@ -261,17 +299,14 @@ class MediaPanel(
         addChip("✨ Animiert", stickerSource == StickerSource.ANIMATED) { stickerSource = StickerSource.ANIMATED; select(Tab.STICKER) }
         addChip("😀 Emoji", stickerSource == StickerSource.EMOJI) { stickerSource = StickerSource.EMOJI; select(Tab.STICKER) }
         addChip("⭐ Eigene", stickerSource == StickerSource.OWN) { stickerSource = StickerSource.OWN; select(Tab.STICKER) }
-        if (giphy.hasKey()) {
-            addChip("🔍 " + (stickerQuery ?: "GIPHY"), stickerSource == StickerSource.GIPHY) {
-                if (stickerSource == StickerSource.GIPHY) host.startSearch(Tab.STICKER)
-                else { stickerSource = StickerSource.GIPHY; select(Tab.STICKER) }
-            }
+        if (gifs.hasStickers) {
+            addChip("🌐 " + gifs.source.title, stickerSource == StickerSource.ONLINE) { stickerSource = StickerSource.ONLINE; select(Tab.STICKER) }
         }
         addChip("＋ Hinzufügen", false) { host.openSettings(SettingsActivity.PAGE_MEDIA) }
     }
 
     private fun showStickerSource() {
-        if (stickerSource == StickerSource.GIPHY && !giphy.hasKey()) stickerSource = StickerSource.ANIMATED
+        if (stickerSource == StickerSource.ONLINE && !gifs.hasStickers) stickerSource = StickerSource.ANIMATED
         when (stickerSource) {
             StickerSource.ANIMATED -> showAnimated(null)
             StickerSource.OWN -> {
@@ -294,24 +329,31 @@ class MediaPanel(
                 showStatus(null)
                 mediaAdapter.notifyDataSetChanged()
             }
-            StickerSource.GIPHY -> loadGiphy("stickers", stickerQuery)
+            StickerSource.ONLINE -> if (gifs.allowed) loadOnline("stickers", stickerQuery) else {
+                showAnimated(null)
+                askConsent("🌐 Sticker aus dem Netz einschalten (hier tippen)\nAn ${gifs.source.title} gehen nur dein Suchwort und wie bei jeder Webseite deine IP-Adresse.") {
+                    gifs.allowed = true
+                    select(Tab.STICKER)
+                }
+            }
         }
     }
 
-    private fun loadGiphy(kind: String, query: String?) {
+    private fun loadOnline(kind: String, query: String?) {
         ownItems = emptyList()
         gifItems = emptyList()
         glyphItems = emptyList()
         mediaGrid.numColumns = if (kind == "gifs") 3 else 4
+        attribution.text = gifs.source.credit
         attribution.visibility = VISIBLE
         mediaAdapter.notifyDataSetChanged()
         status.setOnClickListener(null)
         showStatus("Lädt …")
         val token = ++loadToken
-        giphy.cachedResult(kind, query)?.let { cached ->
+        gifs.cachedResult(kind, query)?.let { cached ->
             // Schon vorgeladen: sofort zeigen
             gifItems = cached
-            showStatus(if (cached.isEmpty()) "Nichts gefunden." else null)
+            showStatus(if (cached.isEmpty()) nothingFound(query) else null)
             mediaAdapter.notifyDataSetChanged()
             mediaGrid.setSelection(0)
             return
@@ -321,21 +363,25 @@ class MediaPanel(
             return
         }
         ImageLoader.run {
-            val result = try { giphy.search(kind, query) } catch (e: Exception) { null }
+            val result = try { gifs.search(kind, query) } catch (e: Exception) { null }
             main.post {
                 if (token != loadToken) return@post
                 if (result == null) {
-                    showStatus("Konnte nicht laden. Bitte Internet und GIPHY-Schlüssel prüfen (hier tippen).")
-                    status.setOnClickListener { host.openSettings(SettingsActivity.PAGE_MEDIA) }
+                    showStatus("Konnte nicht laden. Internet prüfen und hier tippen, um es noch einmal zu versuchen.")
+                    status.setOnClickListener { select(tab) }
                 } else {
                     gifItems = result
-                    showStatus(if (result.isEmpty()) "Nichts gefunden." else null)
+                    showStatus(if (result.isEmpty()) nothingFound(query) else null)
                     mediaAdapter.notifyDataSetChanged()
                     mediaGrid.setSelection(0)
                 }
             }
         }
     }
+
+    private fun nothingFound(query: String?) =
+        if (gifs.source == GifClient.Source.COMMONS) "Kein freies GIF zu „${query.orEmpty()}“ gefunden. Versuch ein einfaches Wort, zum Beispiel ein Tier."
+        else "Nichts gefunden."
 
     /** Zustimmung einholen, bevor etwas aus dem Netz geladen wird. */
     fun askConsent(text: String, onAllow: () -> Unit) {
@@ -531,15 +577,36 @@ class MediaPanel(
 
         // --- Reiter oben: Suche, Emoji, GIF, Sticker
         val tabs = LinearLayout(context).apply { orientation = HORIZONTAL; gravity = Gravity.CENTER }
-        val searchChip = chip("🔍") {
-            if (tab == Tab.GIF && !giphy.hasKey()) host.startSearch(Tab.EMOJI) else host.startSearch(tab)
+        // Richtiges Suchfeld: antippen öffnet die Tastatur, ein vorhandenes Suchwort lässt sich weiter ändern
+        val searchBox = LinearLayout(context).apply {
+            orientation = HORIZONTAL
+            background = GradientDrawable().apply { setColor(theme.key); cornerRadius = dp(18f).toFloat() }
         }
-        styleChip(searchChip, false)
-        tabs.addView(searchChip, LayoutParams(dp(48f), dp(32f)).apply { setMargins(dp(4f), dp(4f), dp(2f), dp(2f)) })
+        searchField.apply {
+            contentDescription = "Suchen"
+            gravity = Gravity.CENTER_VERTICAL
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+            setPadding(dp(12f), 0, dp(4f), 0)
+            setOnClickListener { host.haptic(it); host.startSearch(searchTab(), activeQuery().orEmpty()) }
+        }
+        searchClear.apply {
+            text = "✕"
+            contentDescription = "Suche löschen"
+            gravity = Gravity.CENTER
+            setTextColor(theme.hint)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+            setOnClickListener { host.haptic(it); clearSearch() }
+        }
+        searchBox.addView(searchField, LayoutParams(0, LayoutParams.MATCH_PARENT, 1f))
+        searchBox.addView(searchClear, LayoutParams(dp(36f), LayoutParams.MATCH_PARENT))
+        tabs.addView(searchBox, LayoutParams(0, dp(36f), 1f).apply { setMargins(dp(6f), dp(4f), dp(4f), dp(2f)) })
         for ((t, label) in listOf(Tab.EMOJI to "Emoji", Tab.GIF to "GIF", Tab.STICKER to "Sticker")) {
             val tv = chip(label) { emojiQuery = null; select(t) }
+            tv.setPadding(dp(10f), 0, dp(10f), 0)
             tabViews[t] = tv
-            tabs.addView(tv, LayoutParams(0, dp(32f), 1f).apply { setMargins(dp(3f), dp(4f), dp(3f), dp(2f)) })
+            tabs.addView(tv, LayoutParams(LayoutParams.WRAP_CONTENT, dp(34f)).apply { setMargins(dp(2f), dp(4f), dp(2f), dp(2f)) })
         }
         addView(tabs)
 
@@ -602,7 +669,6 @@ class MediaPanel(
         }
         mediaBox.addView(mediaGrid, LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f))
         attribution.apply {
-            text = "Powered by GIPHY"
             setTextColor(theme.hint)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f)
             gravity = Gravity.END

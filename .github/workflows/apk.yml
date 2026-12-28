@@ -30,6 +30,8 @@ jobs:
       - name: Tests und APK bauen
         env:
           BUILD_NUMBER: ${{ github.run_number }}
+          # Optional: GIF-Dienst KLIPY. Kein Geheimnis im engeren Sinn, er steckt am Ende lesbar in der APK.
+          KLIPY_KEY: ${{ secrets.KLIPY_KEY }}
         run: |
           chmod +x gradlew
           ./gradlew testDebugUnitTest assembleRelease --no-daemon
