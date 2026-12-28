@@ -31,7 +31,7 @@ import java.util.concurrent.Executors
  * GIFs aus dem Netz – ohne dass man sich irgendwo anmelden muss:
  *  - KLIPY (Filme, Memes, Reaktionen), wenn beim Bauen der App ein Schlüssel eingebaut wurde
  *  - sonst Wikimedia Commons: offen, frei lizenziert, ganz ohne Schlüssel, dafür kleinere Auswahl
- *  - GIPHY nur noch, wenn von früher ein eigener Schlüssel gespeichert ist und KLIPY fehlt
+ *  - GIPHY als Wahlmöglichkeit in den Einstellungen, mit eigenem kostenlosem Schlüssel
  */
 class GifClient(private val prefs: Prefs, private val klipyKey: String = BuildConfig.KLIPY_KEY) {
 
@@ -44,10 +44,28 @@ class GifClient(private val prefs: Prefs, private val klipyKey: String = BuildCo
         COMMONS("Wikimedia Commons", "Wikimedia Commons · freie Lizenzen", "GIFs suchen"),
     }
 
-    val source: Source get() = when {
+    /** Geht diese Quelle gerade? KLIPY braucht den eingebauten, GIPHY den eigenen Schlüssel. */
+    fun usable(s: Source) = when (s) {
+        Source.KLIPY -> klipyKey.isNotBlank()
+        Source.GIPHY -> prefs.giphyKey.isNotBlank()
+        Source.COMMONS -> true
+    }
+
+    /** Quellen, die in den Einstellungen zur Wahl stehen. */
+    val choices: List<Source> get() = Source.entries.filter { it != Source.KLIPY || usable(it) }
+
+    /** Die gewählte Quelle; fehlt ihr noch der Schlüssel, solange die beste verfügbare. */
+    val source: Source get() = Source.entries.firstOrNull { it.name == prefs.gifSource && usable(it) } ?: when {
         klipyKey.isNotBlank() -> Source.KLIPY
         prefs.giphyKey.isNotBlank() -> Source.GIPHY
         else -> Source.COMMONS
+    }
+
+    /** Quelle wechseln. Waren GIFs aus dem Netz schon erlaubt, gilt das auch für die neu gewählte. */
+    fun choose(s: Source) {
+        val on = allowed
+        prefs.gifSource = s.name
+        if (on) allowed = true
     }
 
     val hasTrending get() = source != Source.COMMONS

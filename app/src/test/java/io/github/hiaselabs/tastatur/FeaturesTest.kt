@@ -78,6 +78,24 @@ class FeaturesTest {
         assertEquals("https://klipy.com/gifs/hello-hi", item.pageUrl)
     }
 
+    @Test fun gifSourceCanBeChosen() {
+        val prefs = Prefs(RuntimeEnvironment.getApplication())
+        val gifs = GifClient(prefs, "abc")
+        assertEquals(GifClient.Source.KLIPY, gifs.source)
+        gifs.allowed = true
+        gifs.choose(GifClient.Source.COMMONS)
+        assertEquals(GifClient.Source.COMMONS, gifs.source)
+        assertTrue(gifs.allowed)
+        // GIPHY ohne Schlüssel: solange läuft die beste andere Quelle, die aber eigens erlaubt sein muss
+        gifs.choose(GifClient.Source.GIPHY)
+        assertEquals(GifClient.Source.KLIPY, gifs.source)
+        prefs.giphyKey = "test"
+        assertEquals(GifClient.Source.GIPHY, gifs.source)
+        // Ohne eingebauten Schlüssel steht KLIPY nicht zur Wahl
+        assertFalse(GifClient.Source.KLIPY in GifClient(prefs, "").choices)
+        assertTrue(GifClient.Source.GIPHY in GifClient(prefs, "").choices)
+    }
+
     @Test fun gifsNeedNoKey() {
         val prefs = Prefs(RuntimeEnvironment.getApplication())
         assertEquals(GifClient.Source.COMMONS, GifClient(prefs, "").source)

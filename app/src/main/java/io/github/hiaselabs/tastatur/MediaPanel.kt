@@ -367,7 +367,7 @@ class MediaPanel(
             main.post {
                 if (token != loadToken) return@post
                 if (result == null) {
-                    showStatus("Konnte nicht laden. Internet prüfen und hier tippen, um es noch einmal zu versuchen.")
+                    showStatus("Konnte nicht laden. Internet prüfen und hier tippen, um es noch einmal zu versuchen. Eine andere GIF-Quelle gibt es in den Einstellungen.")
                     status.setOnClickListener { select(tab) }
                 } else {
                     gifItems = result
