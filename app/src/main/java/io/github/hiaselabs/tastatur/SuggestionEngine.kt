@@ -607,21 +607,30 @@ class SuggestionEngine(
     /**
      * Echte Autokorrektur (nur wenn in den Einstellungen eingeschaltet): liefert eine Korrektur
      * nur, wenn sie eindeutig ist – sonst null.
+     * @param level 1 vorsichtig (nur ganz klare Vertipper), 2 normal, 3 stark (auch stärker verschriebene Wörter)
+     * @param useContext die Wörter davor mitzählen
      */
     @Synchronized
-    fun autocorrectFor(word: String, prev: String?, prev2: String? = null): String? {
+    fun autocorrectFor(word: String, prev: String?, prev2: String? = null, level: Int = 2, useContext: Boolean = true): String? {
         if (!loaded || word.length < 2 || isKnown(word)) return null
         if (word.length > 1 && word.all { !it.isLetter() || it.isUpperCase() }) return null
         val low = word.lowercase()
-        val c = ctx(prev, prev2)
+        val c = if (useContext) ctx(prev, prev2) else ctx(null, null)
         val ranked = corrections(low)
             .map { (w, d) -> Triple(w, d, score(w, c) - d * 4.5f) }
             .sortedByDescending { it.third }
         val best = ranked.firstOrNull() ?: return null
-        val maxD = if (low.length <= 4) 0.7f else 1.3f
+        // Wie weit darf das Wort vom Getippten weg sein, und wie viel besser als der Zweitplatzierte?
+        val short = low.length <= 4
+        val maxD = when (level) {
+            1 -> if (short) 0.5f else 0.8f
+            3 -> if (short) 1.0f else 2.1f
+            else -> if (short) 0.7f else 1.3f
+        }
+        val margin = when (level) { 1 -> 2f; 3 -> 0.4f; else -> 1f }
         if (best.second > maxD) return null
         val second = ranked.getOrNull(1)
-        if (second != null && best.third - second.third < 1.0f) return null
+        if (second != null && best.third - second.third < margin) return null
         return matchCase(display(best.first, c), word)
     }
 

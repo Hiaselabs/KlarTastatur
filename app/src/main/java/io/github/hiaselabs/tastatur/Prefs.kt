@@ -162,10 +162,27 @@ class Prefs(context: Context) {
         get() = sp.getBoolean(KEY_GESTURE_TRAIL, true)
         set(v) = sp.edit().putBoolean(KEY_GESTURE_TRAIL, v).apply()
 
-    /** Echte Autokorrektur bei Leertaste (mit ⌫ rückgängig). Standard: aus. */
+    /**
+     * Echte Autokorrektur bei Leertaste (mit ⌫ rückgängig): 0 aus (Standard), 1 vorsichtig, 2 normal, 3 stark.
+     * Wer sie früher nur ein- oder ausgeschaltet hat, bekommt „normal“ oder „aus“.
+     */
+    var autocorrectLevel: Int
+        get() = sp.getInt("autocorrect_level", if (sp.getBoolean(KEY_AUTOCORRECT, false)) 2 else 0).coerceIn(0, 3)
+        set(v) = sp.edit().putInt("autocorrect_level", v.coerceIn(0, 3)).putBoolean(KEY_AUTOCORRECT, v > 0).apply()
+
     var autocorrect: Boolean
-        get() = sp.getBoolean(KEY_AUTOCORRECT, false)
-        set(v) = sp.edit().putBoolean(KEY_AUTOCORRECT, v).apply()
+        get() = autocorrectLevel > 0
+        set(v) { autocorrectLevel = if (v) 2 else 0 }
+
+    /** Autokorrektur schreibt Hauptwörter gleich groß („das auto“ -> „das Auto“). */
+    var autocorrectCaps: Boolean
+        get() = sp.getBoolean("autocorrect_caps", true)
+        set(v) = sp.edit().putBoolean("autocorrect_caps", v).apply()
+
+    /** Autokorrektur berücksichtigt die Wörter davor, nicht nur das einzelne Wort. */
+    var autocorrectContext: Boolean
+        get() = sp.getBoolean("autocorrect_context", true)
+        set(v) = sp.edit().putBoolean("autocorrect_context", v).apply()
 
     var autoCaps: Boolean
         get() = sp.getBoolean(KEY_AUTOCAPS, true)

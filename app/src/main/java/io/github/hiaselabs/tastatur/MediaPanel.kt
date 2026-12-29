@@ -45,6 +45,8 @@ class MediaPanel(
         fun startSearch(tab: Tab, query: String = "")
         fun openSettings(page: String)
         fun haptic(v: View)
+        /** Anderer Bereich: GIFs und Sticker bekommen mehr Höhe. */
+        fun onMediaTab(tab: Tab)
     }
 
     private val main = Handler(Looper.getMainLooper())
@@ -100,6 +102,8 @@ class MediaPanel(
         mediaBox.visibility = if (t == Tab.EMOJI) GONE else VISIBLE
         emojiCats.visibility = if (t == Tab.EMOJI) VISIBLE else INVISIBLE
         updateSearchField()
+        more = null
+        host.onMediaTab(t)
         when (t) {
             Tab.EMOJI -> if (emojiQuery != null) showEmojiSearch() else showAllEmojis(emojiCategory)
             Tab.GIF -> showGifs()
@@ -339,6 +343,35 @@ class MediaPanel(
         }
     }
 
+    /** Was beim Blättern nachgeladen wird (null = nichts mehr da). */
+    private class More(val kind: String, val query: String?, var page: Int, var busy: Boolean = false)
+    private var more: More? = null
+
+    private fun loadMore() {
+        val m = more ?: return
+        if (m.busy || Net.gesperrt) return
+        m.busy = true
+        val token = loadToken
+        ImageLoader.run {
+            val next = try { gifs.search(m.kind, m.query, m.page + 1) } catch (_: Exception) { null }
+            main.post {
+                if (token != loadToken || more !== m) return@post
+                if (next == null) {
+                    // Gerade nicht erreichbar: beim Weiterblättern in ein paar Sekunden noch einmal
+                    main.postDelayed({ m.busy = false }, 4000)
+                    return@post
+                }
+                m.busy = false
+                val known = gifItems.mapTo(HashSet()) { it.id }
+                val fresh = next.filter { it.id !in known }
+                if (fresh.isEmpty()) { more = null; return@post }
+                m.page++
+                gifItems = gifItems + fresh
+                mediaAdapter.notifyDataSetChanged()
+            }
+        }
+    }
+
     private fun loadOnline(kind: String, query: String?) {
         ownItems = emptyList()
         gifItems = emptyList()
@@ -353,6 +386,7 @@ class MediaPanel(
         gifs.cachedResult(kind, query)?.let { cached ->
             // Schon vorgeladen: sofort zeigen
             gifItems = cached
+            more = More(kind, query, 1)
             showStatus(if (cached.isEmpty()) nothingFound(query) else null)
             mediaAdapter.notifyDataSetChanged()
             mediaGrid.setSelection(0)
@@ -363,14 +397,16 @@ class MediaPanel(
             return
         }
         ImageLoader.run {
-            val result = try { gifs.search(kind, query) } catch (e: Exception) { null }
+            var busy = false
+            val result = try { gifs.search(kind, query) } catch (e: Exception) { busy = e is GifClient.Busy; null }
             main.post {
                 if (token != loadToken) return@post
                 if (result == null) {
-                    showStatus("Konnte nicht laden. Internet prüfen und hier tippen, um es noch einmal zu versuchen. Eine andere GIF-Quelle gibt es in den Einstellungen.")
+                    showStatus(if (busy) "Wikimedia ist gerade überlastet. Hier tippen, um es noch einmal zu versuchen." else "Konnte nicht laden. Internet prüfen und hier tippen, um es noch einmal zu versuchen. Eine andere GIF-Quelle gibt es in den Einstellungen.")
                     status.setOnClickListener { select(tab) }
                 } else {
                     gifItems = result
+                    more = if (result.isEmpty()) null else More(kind, query, 1)
                     showStatus(if (result.isEmpty()) nothingFound(query) else null)
                     mediaAdapter.notifyDataSetChanged()
                     mediaGrid.setSelection(0)
@@ -659,6 +695,13 @@ class MediaPanel(
         mediaGrid.apply {
             numColumns = 3
             stretchMode = GridView.STRETCH_COLUMN_WIDTH
+            setOnScrollListener(object : android.widget.AbsListView.OnScrollListener {
+                override fun onScrollStateChanged(view: android.widget.AbsListView, state: Int) {}
+                override fun onScroll(view: android.widget.AbsListView, first: Int, visible: Int, total: Int) {
+                    // Zwei Reihen vor dem Ende schon weiterladen
+                    if (gifItems.isNotEmpty() && total > 0 && first > 0 && first + visible >= total - 6) loadMore()
+                }
+            })
             horizontalSpacing = dp(3f)
             verticalSpacing = dp(3f)
             setPadding(dp(4f), 0, dp(4f), dp(4f))

@@ -12,7 +12,7 @@ Eine dunkle, schlichte Android-Tastatur für Deutsch und Englisch. Sie bringt Ti
 - **Leertaste in der Treffhilfe:** Ist das getippte Wort fertig („ich“), reicht die Leertaste etwas in die Buchstabenreihe darüber.
 - **Treffhilfe sichtbar machen (Debug):** schattiert auf der Tastatur, welche Tasten gerade größer sind, und zeigt die letzten Berührungen. Die Treffhilfe lenkt nur noch zu wahrscheinlicheren Tasten um, nie in den Lücken zwischen den Reihen.
 - **Wischen zum Schreiben:** Finger über die Buchstaben ziehen. ⌫ löscht das ganze gewischte Wort.
-- **Autokorrektur wählbar:** Standardmäßig aus, dann werden Tippfehler nur rot markiert und oben Korrekturen angeboten. Eingeschaltet ersetzt sie eindeutige Fehler, ⌫ macht das rückgängig.
+- **Autokorrektur wählbar:** Standardmäßig aus, dann werden Tippfehler nur rot markiert und oben Korrekturen angeboten. In den Einstellungen gibt es drei Stufen (vorsichtig, normal, stark), dazu zwei Schalter für große Hauptwörter und die Wörter davor. ⌫ macht eine Ersetzung rückgängig.
 - **Layouts:** QWERTZ (Umlaute per langem Druck auf a, o, u, s), QWERTZ mit Ä Ö Ü, QWERTY. Eine eigene ß-Taste und die Zahlenreihe sind zuschaltbar.
 
 **Emojis, GIFs und Sticker**
@@ -43,7 +43,7 @@ Eine dunkle, schlichte Android-Tastatur für Deutsch und Englisch. Sie bringt Ti
 - **Reihenfolge:** 1. mit Internet Groq (wenn eingeschaltet), 2. ohne Internet auf dem Handy, 3. sonst die Spracherkennung des Handys. Ob Internet da ist, prüft die Tastatur selbst.
 - **Auf dem Handy (offline, privat):** whisper.cpp mit Modellen, die einmal geladen werden: „Schnell“ (60 MB), „Genau“ (190 MB) und freiwillig „Sehr genau“ (Whisper large-v3-turbo, 574 MB – am besten bei Geräuschen und Dialekt, aber auf dem Handy etwa 10–25 Sekunden). Mit „Erst schnell, dann genau“ (standardmäßig an) steht der Text sofort da und wird danach mit dem genauesten vorhandenen Modell verbessert. Die Aufnahme verlässt das Handy nicht.
 - **Sichtbarer Fortschritt beim Verbessern:** Der Text, der gleich ersetzt wird, ist farbig markiert. Die Leiste füllt sich wie ein Ladebalken und zeigt Prozent und Restzeit (die Tastatur lernt, wie schnell dein Handy rechnet). Weitertippen geht jederzeit: Der Ladebalken wandert dann als dünne Linie an den oberen Rand, und die Verbesserung wird trotzdem eingesetzt, solange du den diktierten Text selbst nicht änderst. Diktierst du neu, bevor die Verbesserung fertig ist, bleibt dort der schnelle Text, damit das neue Diktat sofort kommt. ✕ behält den schnellen Text, danach gibt es kurz „Rückgängig“.
-- **⚡ Online beschleunigen (optional, standardmäßig aus):** In den Einstellungen bei Groq einschaltbar. Dann steht beim Verbessern ein Knopf „⚡ Online“ in der Leiste. Nur wenn du ihn antippst, geht diese eine Aufnahme an Groq; was zuerst fertig ist, gewinnt.
+- **⚡ Online beschleunigen (optional, standardmäßig aus):** In den Einstellungen bei Groq einschaltbar. Dann steht schon beim Sprechen, beim Erkennen und beim Verbessern ein Knopf „⚡ Online“ in der Leiste. Nur wenn du ihn antippst, geht diese eine Aufnahme an Groq; was zuerst fertig ist, gewinnt.
 - **Online mit Groq (optional):** Whisper large-v3 mit kostenlosem Schlüssel, per Schalter „Groq benutzen, wenn Internet da ist“.
 - Gesprochene Satzzeichen („Komma“, „Fragezeichen“, „neue Zeile“) werden umgewandelt.
 

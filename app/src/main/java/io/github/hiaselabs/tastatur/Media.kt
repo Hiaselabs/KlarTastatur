@@ -78,12 +78,12 @@ class GifClient(private val prefs: Prefs, private val klipyKey: String = BuildCo
 
     private val results = HashMap<String, Pair<Long, List<Item>>>()
 
-    private fun cacheKey(kind: String, query: String?) = "${source.name}|$kind|${query.orEmpty()}"
+    private fun cacheKey(kind: String, query: String?, page: Int = 1) = "${source.name}|$kind|$page|${query.orEmpty()}"
 
     /** Ergebnis schon im Speicher? (dann ohne Warten anzeigen) */
     @Synchronized
-    fun cachedResult(kind: String, query: String?): List<Item>? {
-        val r = results[cacheKey(kind, query)] ?: return null
+    fun cachedResult(kind: String, query: String?, page: Int = 1): List<Item>? {
+        val r = results[cacheKey(kind, query, page)] ?: return null
         return if (System.currentTimeMillis() - r.first < CACHE_MS) r.second else null
     }
 
@@ -94,33 +94,34 @@ class GifClient(private val prefs: Prefs, private val klipyKey: String = BuildCo
         items.take(18).forEach { ImageLoader.prefetch(it.previewUrl) }
     }
 
-    /** @param kind "gifs" oder "stickers"; ohne Suchbegriff: Trends */
-    fun search(kind: String, query: String?): List<Item> {
-        cachedResult(kind, query)?.let { return it }
-        val key = cacheKey(kind, query)
+    /** @param kind "gifs" oder "stickers"; ohne Suchbegriff: Trends. [page] ab 1, zum Nachladen beim Blättern. */
+    fun search(kind: String, query: String?, page: Int = 1): List<Item> {
+        cachedResult(kind, query, page)?.let { return it }
+        val key = cacheKey(kind, query, page)
         val list = when (source) {
-            Source.KLIPY -> klipy(kind, query)
-            Source.GIPHY -> giphy(kind, query)
-            Source.COMMONS -> commons(query.orEmpty())
+            Source.KLIPY -> klipy(kind, query, page)
+            Source.GIPHY -> giphy(kind, query, page)
+            Source.COMMONS -> commons(query.orEmpty(), page)
         }
-        synchronized(this) { results[key] = System.currentTimeMillis() to list }
+        // Leeres nicht merken: Beim nächsten Antippen soll wirklich neu gesucht werden
+        if (list.isNotEmpty()) synchronized(this) { results[key] = System.currentTimeMillis() to list }
         return list
     }
 
     private fun enc(s: String) = URLEncoder.encode(s, "UTF-8")
 
-    private fun klipy(kind: String, query: String?): List<Item> {
+    private fun klipy(kind: String, query: String?, page: Int): List<Item> {
         val base = "https://api.klipy.com/api/v1/${enc(klipyKey)}/$kind/"
-        val opts = "per_page=36&locale=de_DE&content_filter=medium"
+        val opts = "page=$page&per_page=48&locale=de_DE&content_filter=medium"
         return parseKlipy(String(Net.get(if (query.isNullOrBlank()) "${base}trending?$opts" else "${base}search?$opts&q=${enc(query)}")), kind)
     }
 
-    private fun giphy(kind: String, query: String?): List<Item> {
+    private fun giphy(kind: String, query: String?, page: Int): List<Item> {
         val key = enc(prefs.giphyKey)
         val url = if (query.isNullOrBlank()) {
-            "https://api.giphy.com/v1/$kind/trending?api_key=$key&limit=30&rating=pg-13"
+            "https://api.giphy.com/v1/$kind/trending?api_key=$key&limit=48&offset=${(page - 1) * 48}&rating=pg-13"
         } else {
-            "https://api.giphy.com/v1/$kind/search?api_key=$key&limit=30&rating=pg-13&lang=de&q=" + enc(query)
+            "https://api.giphy.com/v1/$kind/search?api_key=$key&limit=48&offset=${(page - 1) * 48}&rating=pg-13&lang=de&q=" + enc(query)
         }
         val data = JSONObject(String(Net.get(url))).getJSONArray("data")
         val out = ArrayList<Item>()
@@ -137,36 +138,83 @@ class GifClient(private val prefs: Prefs, private val klipyKey: String = BuildCo
     }
 
     /** Die Beschreibungen dort sind meist englisch: erst übersetzt suchen, dann mit dem deutschen Wort auffüllen. */
-    private fun commons(query: String): List<Item> {
-        val words = listOfNotNull(english(query), query.trim()).filter { it.isNotEmpty() }.distinct()
-        val out = LinkedHashMap<String, Item>()
-        for (w in words) {
+    private fun commons(query: String, page: Int): List<Item> {
+        val words = listOfNotNull(english(query), query)
             // Anführungszeichen und Doppelpunkte hätten in der Suche dort eine Sonderbedeutung
-            val clean = w.replace(Regex("[^\\p{L}\\p{N} ]"), " ").trim()
-            if (clean.isEmpty()) continue
-            val q = "filemime:gif incategory:\"Animated GIF files\" $clean"
-            val url = "https://commons.wikimedia.org/w/api.php?action=query&format=json&formatversion=2&generator=search" +
-                "&gsrnamespace=6&gsrlimit=40&prop=imageinfo&iiprop=url%7Csize&iiurlwidth=250&gsrsearch=" + enc(q)
-            for (i in parseCommons(String(Net.get(url)))) out.putIfAbsent(i.id, i)
-            if (out.size >= 9) break
+            .map { it.replace(Regex("[^\\p{L}\\p{N} ]"), " ").trim() }
+            .filter { it.isNotEmpty() }.distinct()
+        val out = LinkedHashMap<String, Item>()
+        var busy = commonsSearch(words, page, out)
+        // Die Suche dort ist oft überlastet. Die festen Sammlungen („Animations of cats“) gehen trotzdem.
+        if (busy && page == 1) for (c in commonsCategories(words)) {
+            if (out.size >= 24) break
+            val url = "$COMMONS_API&generator=categorymembers&gcmtype=file&gcmlimit=50&gcmtitle=" + enc("Category:$c")
+            try { for (i in parseCommons(String(Net.get(url)))) out.putIfAbsent(i.id, i) } catch (_: java.io.IOException) { }
         }
+        for (wait in listOf(1200L, 2500L)) {
+            if (!busy || out.isNotEmpty()) break
+            Thread.sleep(wait)
+            busy = commonsSearch(words, page, out)
+        }
+        if (busy && out.isEmpty()) throw Busy()
         return out.values.toList()
     }
 
+    /** Die Suche der Quelle ist gerade überlastet (nicht das Internet des Handys). */
+    class Busy : java.io.IOException("überlastet")
+
+    /** Erst die Sammlung „Animated GIF files“, dann alle GIFs. @return true, wenn die Suche dort überlastet war */
+    private fun commonsSearch(words: List<String>, page: Int, out: MutableMap<String, Item>): Boolean {
+        for (filter in listOf("filemime:gif incategory:\"Animated GIF files\"", "filemime:gif")) {
+            for (w in words) {
+                val body = String(Net.get("$COMMONS_API&generator=search&gsrnamespace=6&gsrlimit=30&gsroffset=${(page - 1) * 30}&gsrsearch=" +
+                    enc("$filter $w")))
+                if (JSONObject(body).optJSONObject("error") != null) return true
+                for (i in parseCommons(body)) out.putIfAbsent(i.id, i)
+                if (out.size >= 12) return false
+            }
+        }
+        return false
+    }
+
     companion object {
+        private const val COMMONS_API = "https://commons.wikimedia.org/w/api.php?action=query&format=json&formatversion=2" +
+            "&prop=imageinfo&iiprop=url%7Csize&iiurlwidth=250"
+
+        /** Wikimedia hat keinen Jugendschutz-Filter wie KLIPY und GIPHY: solche Dateien am Namen erkennen und weglassen. */
+        private val NOT_SAFE = Regex(
+            "masturbat|ejaculat|orgasm|penis|vagina|vulva|clitor|genital|erection|scrot|foreskin|circumcis|nude|naked|nudity|nackt|" +
+                "breast|boob|nipple|topless|sexual|\\bsex|\\bcum|coitus|intercourse|fellatio|cunnilingus|porn|erotic|erotik|striptease|" +
+                "\\banal\\b|\\banus|semen|sperm|testic|pubic|auschwitz|execution|lynch|corpse|autopsy|surgery|suicide|beheading",
+            RegexOption.IGNORE_CASE)
+
+        /** Feste Sammlungen, die auch ohne die Suche abrufbar sind. */
+        fun commonsCategories(words: List<String>): List<String> {
+            val w = words.firstOrNull()?.lowercase() ?: return emptyList()
+            return when (w) {
+                "dance" -> listOf("Animations of ballet", "Animations of stick figures")
+                "laugh" -> listOf("Animations of facial expressions")
+                "bird" -> listOf("Animations of Aves")
+                "space" -> listOf("Animations of outer space", "Animations of the Moon")
+                "water" -> listOf("Animations of waterfalls", "Animations of water")
+                else -> listOf("Animations of ${w}s", "Animations of $w")
+            }
+        }
+
         private const val CACHE_MS = 10 * 60_000L
 
         /** Themen, zu denen es bei Wikimedia Commons bewegte Bilder gibt. */
         val COMMONS_TOPICS = linkedMapOf(
             "Tanzen" to "dance", "Katze" to "cat", "Hund" to "dog", "Lachen" to "laugh", "Feuerwerk" to "fireworks",
-            "Feuer" to "fire", "Herz" to "heart", "Pferd" to "horse", "Vogel" to "bird", "Weltraum" to "space",
-            "Wasser" to "water", "Stummfilm" to "silent film",
+            "Feuer" to "fire", "Blumen" to "flower", "Pferd" to "horse", "Vogel" to "bird", "Weltraum" to "space",
+            "Wasser" to "water", "Blitz" to "lightning",
         )
 
         /** Deutsches Suchwort übersetzen – mit den Themen oben und den Emoji-Namen, alles auf dem Handy. */
         fun english(query: String): String? {
             val q = query.trim().lowercase()
             COMMONS_TOPICS.entries.firstOrNull { it.key.lowercase() == q }?.let { return it.value }
+            if (q == "blume") return "flower"
             return EmojiData.englishFor(q)
         }
 
@@ -196,6 +244,7 @@ class GifClient(private val prefs: Prefs, private val klipyKey: String = BuildCo
             for (i in 0 until pages.length()) {
                 val p = pages.getJSONObject(i)
                 val info = p.optJSONArray("imageinfo")?.optJSONObject(0) ?: continue
+                if (NOT_SAFE.containsMatchIn(p.optString("title").replace('_', ' '))) continue
                 // Ohne Dauer ist es ein Standbild; winzige Symbole taugen nicht zum Verschicken
                 if (info.optDouble("duration", 0.0) <= 0.0) continue
                 val w = info.optInt("width")
@@ -203,6 +252,8 @@ class GifClient(private val prefs: Prefs, private val klipyKey: String = BuildCo
                 if (w < 90 || h < 60) continue
                 val size = info.optLong("size")
                 val url = info.optString("url").substringBefore('?')
+                // In den Sammlungen liegen auch Videos
+                if (!url.endsWith(".gif", ignoreCase = true)) continue
                 val thumb = info.optString("thumburl").substringBefore('?').ifEmpty { url }
                 val large = info.optJSONObject("responsiveUrls")?.optString("2").orEmpty().substringBefore('?')
                 // Verkleinerte Fassungen nehmen, wenn das Original zu groß zum Verschicken ist
