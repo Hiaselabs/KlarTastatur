@@ -792,7 +792,7 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener, VoiceInput.
         lastWasGesture = false
         gestureAlts = null
         if (autocorrect && prefs.autocorrect && !fromGesture) {
-            val fix = engine.autocorrectFor(w, prev, composingPrev2)
+            val fix = engine.autocorrectFor(w, prev, composingPrev2, prefs.autocorrectLevel, prefs.autocorrectContext)
             if (fix != null && fix != w) {
                 ic.commitText(fix, 1)
                 lastAutocorrect = w to fix
@@ -809,7 +809,7 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener, VoiceInput.
                 correctionTarget = w
                 correctionPrev = prev
             }
-        } else if (cap != null && prefs.autocorrect) {
+        } else if (cap != null && prefs.autocorrect && prefs.autocorrectCaps) {
             // Autokorrektur an: gleich richtig groß schreiben
             ic.commitText(cap, 1)
             lastAutocorrect = w to cap
@@ -826,7 +826,7 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener, VoiceInput.
         // „Das unterkringeln funktioniert“: das Wort davor war ein Hauptwort und gehört groß
         val fixed = if (cap == null) engine.nounFromVerb(composingPrev2, prev, w) else null
         if (fixed != null && prev != null) {
-            if (prefs.autocorrect) replaceEarlierWord(prev, fixed)
+            if (prefs.autocorrect && prefs.autocorrectCaps) replaceEarlierWord(prev, fixed)
             else {
                 markEarlierWord(prev, fixed)
                 correctionTarget = prev; correctionPrev = composingPrev2; correctionFix = fixed
@@ -1316,12 +1316,47 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener, VoiceInput.
             else -> "Ich höre zu … ■ oder kurz still sein"
         }
         levelView.level = 0f
+        updateBoost()
+    }
+
+    /** ⚡ in der Diktat-Leiste: vom ersten Moment an sichtbar, gefüllt = dieses Diktat geht online. */
+    private fun updateBoost() {
+        val on = voice.boost
+        voiceBoost.visibility = if (on || voice.canBoost()) View.VISIBLE else View.GONE
+        voiceBoost.text = if (on) "⚡ An" else "⚡ Online"
+        voiceBoost.setTextColor(if (on) theme.background else theme.accent)
+        voiceBoost.background = GradientDrawable().apply {
+            setColor(if (on) theme.accent else theme.key)
+            cornerRadius = dp(17f).toFloat()
+        }
+        voiceBoost.contentDescription = if (on) "Online beschleunigen ist an" else "Dieses Diktat online beschleunigen (Groq)"
+    }
+
+    private fun onBoostTap() {
+        if (voice.isActive) {
+            // Beim Sprechen: nur vormerken, gesendet wird erst nach der Aufnahme
+            voice.boost = !voice.boost
+            voiceStatus.text = if (voice.boost) "Ich höre zu … geht danach an Groq" else "Ich höre zu (offline) … ■ oder kurz still sein"
+        } else if (voice.boostNow()) {
+            voice.boost = true
+            processStart = SystemClock.uptimeMillis()
+            processEst = 2500L
+            voiceStatus.text = "⚡ Wird online erkannt …"
+        }
+        updateBoost()
+    }
+
+    override fun onBoostFailed(message: String) {
+        voice.boost = false
+        voiceStatus.text = "$message – Handy erkennt weiter …"
+        updateBoost()
     }
 
     override fun onLevel(level: Float) { levelView.level = level }
 
     // Diktierter Text erscheint schon beim Sprechen im Textfeld (als vorläufiger Text).
     private var voiceLive = false
+    private lateinit var voiceBoost: TextView
     private var voicePrefix = ""
     private var voiceSentenceStart = false
 
@@ -1388,7 +1423,8 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener, VoiceInput.
         levelView.level = 0f
         processStart = SystemClock.uptimeMillis()
         processEst = estimateMs
-        voiceStatus.text = "Wird erkannt …"
+        voiceStatus.text = if (voice.boost) "⚡ Wird online erkannt …" else "Wird erkannt …"
+        updateBoost()
         startVoiceTicker()
     }
 
@@ -1908,6 +1944,13 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener, VoiceInput.
             setPadding(dp(8f), 0, dp(8f), 0)
         }
         voiceRow.addView(voiceStatus, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        voiceBoost = barButton("⚡ Online") { onBoostTap() }.apply {
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+            setTypeface(null, Typeface.BOLD)
+            setPadding(dp(12f), 0, dp(12f), 0)
+            visibility = View.GONE
+        }
+        voiceRow.addView(voiceBoost, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(34f)).apply { gravity = Gravity.CENTER_VERTICAL })
         voiceRow.addView(barButton("■") { voice.stop() }.apply { setTextColor(theme.recording) },
             LinearLayout.LayoutParams(dp(52f), ViewGroup.LayoutParams.MATCH_PARENT))
 
@@ -2053,6 +2096,7 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener, VoiceInput.
             Panel.MEDIA -> {
                 val v = mediaPanel ?: MediaPanel(this, theme, gifs, stickers, this).also { mediaPanel = it }
                 attach(v)
+                onMediaTab(v.tab)
                 v.refreshRecents()
                 v.prefetch()
             }
@@ -2069,6 +2113,20 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener, VoiceInput.
             Panel.KEYBOARD -> {}
         }
         content.requestLayout()
+    }
+
+    /** GIFs und Sticker brauchen Platz: Der Bereich wird wie bei Gboard höher als die Tastatur. */
+    override fun onMediaTab(tab: MediaPanel.Tab) {
+        val v = mediaPanel ?: return
+        val lp = v.layoutParams ?: return
+        val normal = panelHeight() + dp(BAR_DP)
+        val m = resources.displayMetrics
+        val big = tab != MediaPanel.Tab.EMOJI && m.heightPixels > m.widthPixels
+        val h = if (big) maxOf(normal, (m.heightPixels * 0.56f).toInt()) else normal
+        if (lp.height != h) {
+            lp.height = h
+            v.requestLayout()
+        }
     }
 
     // ---------------------------------------------------------------- Treffhilfe

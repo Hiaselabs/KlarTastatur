@@ -47,6 +47,8 @@ class VoiceInput(private val context: Context, private val prefs: Prefs) {
         fun onRefined(job: Refine, text: String?) {}
         /** „Online beschleunigen“ hat nicht geklappt; die Verbesserung auf dem Handy läuft weiter. */
         fun onAccelerateFailed(job: Refine, message: String) {}
+        /** Online ging nicht, während noch erkannt wurde; das Handy rechnet weiter. */
+        fun onBoostFailed(message: String) {}
         fun onError(message: String)
         fun onIdle()
     }
@@ -217,10 +219,70 @@ class VoiceInput(private val context: Context, private val prefs: Prefs) {
         if (refine === job) refine = null
     }
 
+    /** Ein Diktat vom Ende der Aufnahme bis zum ersten Ergebnis. */
+    private class Pass(val pcm: ByteArray) {
+        @Volatile var online = false
+        @Volatile var done = false
+        @Volatile var job: Refine? = null
+    }
+
+    @Volatile private var pass: Pass? = null
+
+    /** ⚡ schon beim Sprechen angetippt: Dieses eine Diktat geht nach der Aufnahme an Groq. Gilt nie für das nächste. */
+    @Volatile var boost = false
+
+    /** Knopf „⚡ Online“ schon beim Sprechen anbieten? Nur wenn eingeschaltet und sonst das Handy erkennen würde. */
+    fun canBoost(): Boolean = !nurOffline && prefs.voiceAccelButton && prefs.groqKey.isNotBlank() &&
+        isOnline() && engine() == Engine.OFFLINE
+
+    /** Es wird gerade auf dem Handy erkannt: dieselbe Aufnahme zusätzlich an Groq. Wer zuerst fertig ist, gewinnt. */
+    fun boostNow(): Boolean {
+        val p = pass ?: return false
+        if (p.done || p.online || nurOffline || prefs.groqKey.isBlank()) return false
+        p.online = true
+        Thread {
+            var error = "Fehler bei der Erkennung"
+            val text = try { cleanWhisper(transcribe(wav(p.pcm, 16000))) } catch (e: Exception) { error = friendlyError(e); null }
+            main.post {
+                val job = p.job
+                val ok = !text.isNullOrEmpty()
+                val message = if (text != null) "Nichts erkannt" else error
+                if (job != null) {
+                    // Der schnelle Text vom Handy war schon da: jetzt durch den genauen ersetzen
+                    if (job.done) return@post
+                    if (ok) {
+                        finishRefine(job)
+                        try { WhisperNative.abortIfLoaded() } catch (_: Throwable) { }
+                        callback?.onRefined(job, text)
+                    } else {
+                        job.online = false
+                        callback?.onAccelerateFailed(job, message)
+                    }
+                } else if (!p.done && !cancelled) {
+                    if (ok) {
+                        endPass(p)
+                        try { WhisperNative.abortIfLoaded() } catch (_: Throwable) { }
+                        callback?.onResult(text!!)
+                    } else {
+                        p.online = false
+                        callback?.onBoostFailed(message)
+                    }
+                }
+            }
+        }.start()
+        return true
+    }
+
+    private fun endPass(p: Pass) {
+        p.done = true
+        if (pass === p) pass = null
+    }
+
     fun useWhisper() = engine() != Engine.ANDROID
 
     fun start() {
         if (isActive) return
+        boost = false
         when (val e = engine()) {
             Engine.ANDROID -> startAndroid()
             else -> startWhisper(e)
@@ -239,6 +301,7 @@ class VoiceInput(private val context: Context, private val prefs: Prefs) {
         recognizer?.let { it.cancel(); it.destroy() }
         recognizer = null
         cancelled = true
+        pass?.let { endPass(it) }
         callback?.onIdle()
     }
 
@@ -247,7 +310,7 @@ class VoiceInput(private val context: Context, private val prefs: Prefs) {
     // ------------------------------------------------------------- Whisper (offline oder Groq)
 
     @SuppressLint("MissingPermission")
-    private fun startWhisper(engine: Engine) {
+    private fun startWhisper(chosen: Engine) {
         val rate = 16000
         val minBuf = AudioRecord.getMinBufferSize(rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
         val rec = try {
@@ -303,6 +366,10 @@ class VoiceInput(private val context: Context, private val prefs: Prefs) {
             }
             val audio = pcm.toByteArray()
             val seconds = total / rate.toFloat()
+            // ⚡ beim Sprechen angetippt: gleich online erkennen, das Handy springt ein, wenn das nicht klappt
+            val boosted = chosen == Engine.OFFLINE && boost && !nurOffline && prefs.groqKey.isNotBlank()
+            val engine = if (boosted) Engine.GROQ else chosen
+            val p = Pass(audio).also { it.online = boosted; pass = it }
             // Läuft noch die Verbesserung des vorigen Diktats? Dann abbrechen, damit das neue sofort drankommt
             // (der vorige schnelle Text bleibt stehen).
             refine?.let { old ->
@@ -327,6 +394,10 @@ class VoiceInput(private val context: Context, private val prefs: Prefs) {
                     r.pcm = audio
                     job = r
                     main.post {
+                        if (p.done) { finishRefine(r); return@post }
+                        if (p.online && !boosted) { r.online = true; r.onlineStartedAt = SystemClock.uptimeMillis() }
+                        p.job = r
+                        endPass(p)
                         refine?.let { if (it !== r) finishRefine(it) }
                         refine = r
                         callback?.onResult(clean)
@@ -341,7 +412,8 @@ class VoiceInput(private val context: Context, private val prefs: Prefs) {
                 } else {
                     try {
                         transcribe(wav(audio, rate))
-                    } catch (net: java.io.IOException) {
+                    } catch (net: Exception) {
+                        if (net !is java.io.IOException && !boosted) throw net
                         // Kein Internet: mit der Erkennung auf dem Handy weitermachen, wenn sie da ist
                         if (!offline.ready()) throw net
                         transcribeOffline(audio, onFast) ?: throw net
@@ -353,7 +425,7 @@ class VoiceInput(private val context: Context, private val prefs: Prefs) {
                     main.post { if (!j.done) { finishRefine(j); callback?.onRefined(j, null) } }
                     return@Thread
                 }
-                main.post { callback?.onError(if (engine == Engine.OFFLINE) "Offline-Erkennung fehlgeschlagen" else friendlyError(e)) }
+                main.post { if (p.done) return@post; endPass(p); callback?.onError(if (engine == Engine.OFFLINE) "Offline-Erkennung fehlgeschlagen" else friendlyError(e)) }
                 return@Thread
             }
             if (cancelled) return@Thread
@@ -364,6 +436,8 @@ class VoiceInput(private val context: Context, private val prefs: Prefs) {
                 return@Thread
             }
             main.post {
+                if (p.done) return@post
+                endPass(p)
                 if (clean.isEmpty()) callback?.onError("Nichts erkannt – bitte nochmal")
                 else callback?.onResult(clean)
             }

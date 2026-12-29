@@ -78,12 +78,12 @@ class GifClient(private val prefs: Prefs, private val klipyKey: String = BuildCo
 
     private val results = HashMap<String, Pair<Long, List<Item>>>()
 
-    private fun cacheKey(kind: String, query: String?) = "${source.name}|$kind|${query.orEmpty()}"
+    private fun cacheKey(kind: String, query: String?, page: Int = 1) = "${source.name}|$kind|$page|${query.orEmpty()}"
 
     /** Ergebnis schon im Speicher? (dann ohne Warten anzeigen) */
     @Synchronized
-    fun cachedResult(kind: String, query: String?): List<Item>? {
-        val r = results[cacheKey(kind, query)] ?: return null
+    fun cachedResult(kind: String, query: String?, page: Int = 1): List<Item>? {
+        val r = results[cacheKey(kind, query, page)] ?: return null
         return if (System.currentTimeMillis() - r.first < CACHE_MS) r.second else null
     }
 
@@ -94,33 +94,34 @@ class GifClient(private val prefs: Prefs, private val klipyKey: String = BuildCo
         items.take(18).forEach { ImageLoader.prefetch(it.previewUrl) }
     }
 
-    /** @param kind "gifs" oder "stickers"; ohne Suchbegriff: Trends */
-    fun search(kind: String, query: String?): List<Item> {
-        cachedResult(kind, query)?.let { return it }
-        val key = cacheKey(kind, query)
+    /** @param kind "gifs" oder "stickers"; ohne Suchbegriff: Trends. [page] ab 1, zum Nachladen beim Blättern. */
+    fun search(kind: String, query: String?, page: Int = 1): List<Item> {
+        cachedResult(kind, query, page)?.let { return it }
+        val key = cacheKey(kind, query, page)
         val list = when (source) {
-            Source.KLIPY -> klipy(kind, query)
-            Source.GIPHY -> giphy(kind, query)
-            Source.COMMONS -> commons(query.orEmpty())
+            Source.KLIPY -> klipy(kind, query, page)
+            Source.GIPHY -> giphy(kind, query, page)
+            Source.COMMONS -> commons(query.orEmpty(), page)
         }
-        synchronized(this) { results[key] = System.currentTimeMillis() to list }
+        // Leeres nicht merken: Beim nächsten Antippen soll wirklich neu gesucht werden
+        if (list.isNotEmpty()) synchronized(this) { results[key] = System.currentTimeMillis() to list }
         return list
     }
 
     private fun enc(s: String) = URLEncoder.encode(s, "UTF-8")
 
-    private fun klipy(kind: String, query: String?): List<Item> {
+    private fun klipy(kind: String, query: String?, page: Int): List<Item> {
         val base = "https://api.klipy.com/api/v1/${enc(klipyKey)}/$kind/"
-        val opts = "per_page=36&locale=de_DE&content_filter=medium"
+        val opts = "page=$page&per_page=48&locale=de_DE&content_filter=medium"
         return parseKlipy(String(Net.get(if (query.isNullOrBlank()) "${base}trending?$opts" else "${base}search?$opts&q=${enc(query)}")), kind)
     }
 
-    private fun giphy(kind: String, query: String?): List<Item> {
+    private fun giphy(kind: String, query: String?, page: Int): List<Item> {
         val key = enc(prefs.giphyKey)
         val url = if (query.isNullOrBlank()) {
-            "https://api.giphy.com/v1/$kind/trending?api_key=$key&limit=30&rating=pg-13"
+            "https://api.giphy.com/v1/$kind/trending?api_key=$key&limit=48&offset=${(page - 1) * 48}&rating=pg-13"
         } else {
-            "https://api.giphy.com/v1/$kind/search?api_key=$key&limit=30&rating=pg-13&lang=de&q=" + enc(query)
+            "https://api.giphy.com/v1/$kind/search?api_key=$key&limit=48&offset=${(page - 1) * 48}&rating=pg-13&lang=de&q=" + enc(query)
         }
         val data = JSONObject(String(Net.get(url))).getJSONArray("data")
         val out = ArrayList<Item>()
@@ -137,20 +138,34 @@ class GifClient(private val prefs: Prefs, private val klipyKey: String = BuildCo
     }
 
     /** Die Beschreibungen dort sind meist englisch: erst übersetzt suchen, dann mit dem deutschen Wort auffüllen. */
-    private fun commons(query: String): List<Item> {
+    private fun commons(query: String, page: Int): List<Item> {
         val words = listOfNotNull(english(query), query.trim()).filter { it.isNotEmpty() }.distinct()
         val out = LinkedHashMap<String, Item>()
-        for (w in words) {
-            // Anführungszeichen und Doppelpunkte hätten in der Suche dort eine Sonderbedeutung
-            val clean = w.replace(Regex("[^\\p{L}\\p{N} ]"), " ").trim()
-            if (clean.isEmpty()) continue
-            val q = "filemime:gif incategory:\"Animated GIF files\" $clean"
-            val url = "https://commons.wikimedia.org/w/api.php?action=query&format=json&formatversion=2&generator=search" +
-                "&gsrnamespace=6&gsrlimit=40&prop=imageinfo&iiprop=url%7Csize&iiurlwidth=250&gsrsearch=" + enc(q)
-            for (i in parseCommons(String(Net.get(url)))) out.putIfAbsent(i.id, i)
-            if (out.size >= 9) break
+        // Erst die Sammlung „Animated GIF files“, dann alle GIFs (Standbilder sortiert parseCommons aus)
+        for (filter in listOf("filemime:gif incategory:\"Animated GIF files\"", "filemime:gif")) {
+            for (w in words) {
+                // Anführungszeichen und Doppelpunkte hätten in der Suche dort eine Sonderbedeutung
+                val clean = w.replace(Regex("[^\\p{L}\\p{N} ]"), " ").trim()
+                if (clean.isEmpty()) continue
+                val url = "https://commons.wikimedia.org/w/api.php?action=query&format=json&formatversion=2&generator=search" +
+                    "&gsrnamespace=6&gsrlimit=30&gsroffset=${(page - 1) * 30}&prop=imageinfo&iiprop=url%7Csize&iiurlwidth=250&gsrsearch=" +
+                    enc("$filter $clean")
+                for (i in parseCommons(commonsBody(url))) out.putIfAbsent(i.id, i)
+                if (out.size >= 12) return out.values.toList()
+            }
         }
         return out.values.toList()
+    }
+
+    /** Die Suche dort ist manchmal kurz überlastet und meldet das statt eines Ergebnisses: dann noch einmal fragen. */
+    private fun commonsBody(url: String): String {
+        var last = ""
+        for (wait in listOf(0L, 700L, 1800L)) {
+            if (wait > 0) Thread.sleep(wait)
+            last = String(Net.get(url))
+            if (JSONObject(last).optJSONObject("error") == null) return last
+        }
+        throw java.io.IOException("Wikimedia: " + JSONObject(last).getJSONObject("error").optString("code"))
     }
 
     companion object {

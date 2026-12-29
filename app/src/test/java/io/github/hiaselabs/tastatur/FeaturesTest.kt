@@ -142,6 +142,58 @@ class FeaturesTest {
         assertTrue(wanted.joinToString(), wanted.none { "SMS" in it })
     }
 
+    @Test fun livePruefung() {
+        val url = "https://commons.wikimedia.org/w/api.php?action=query&format=json&formatversion=2&generator=search&gsrnamespace=6&gsrlimit=40&prop=imageinfo&iiprop=url%7Csize&iiurlwidth=250&gsrsearch=filemime%3Agif+incategory%3A%22Animated+GIF+files%22+dance"
+        val raw = try { String(Net.get(url)) } catch (e: Exception) { "FEHLER $e" }
+        val app = RuntimeEnvironment.getApplication()
+        EmojiData.ensureLoaded(app)
+        val g = GifClient(Prefs(app), "")
+        val counts = listOf("Tanzen", "Katze", "Hund", "Lachen", "Feuerwerk", "Feuer", "Herz", "Pferd", "Vogel", "Weltraum", "Wasser", "Stummfilm").map {
+            it + "=" + try { g.search("gifs", it).size.toString() } catch (e: Exception) { e.toString() }
+        }
+        throw AssertionError("LIVE alt=" + raw.length + "/" + (try { GifClient.parseCommons(raw).size } catch (e: Exception) { -1 }) + " " + counts + " SEITE2=" + g.search("gifs", "Tanzen", 2).size + " ROH=" + raw.take(400))
+    }
+
+    @Test fun autocorrectHasLevels() {
+        val prefs = Prefs(RuntimeEnvironment.getApplication())
+        assertEquals(0, prefs.autocorrectLevel)
+        // Früher nur ein Schalter: „an“ heißt jetzt „normal“
+        prefs.autocorrect = true
+        assertEquals(2, prefs.autocorrectLevel)
+        val h = KeyboardHarness { it.autocorrectLevel = 3 }
+        val e: SuggestionEngine = h.field("engine")
+        // Je stärker, desto mehr wird ersetzt
+        val typos = listOf("vieleicht", "morgrn", "heite", "wirklcih", "interresant", "gestrn", "zusamen", "eigendlich", "nöchste", "Komputer")
+        val n = (1..3).map { l -> typos.count { e.autocorrectFor(it, null, null, l) != null } }
+        assertTrue(n.toString(), n[0] <= n[1] && n[1] <= n[2] && n[0] < n[2])
+        // Bekannte Wörter bleiben immer stehen
+        for (l in 1..3) assertEquals(null, e.autocorrectFor("heute", null, null, l))
+    }
+
+    @Test fun gifPanelIsTallerThanTheKeyboard() {
+        val h = KeyboardHarness()
+        h.tap(KeyType.EMOJI)
+        h.layout()
+        val panel = h.field<MediaPanel>("mediaPanel")
+        val normal = panel.layoutParams.height
+        panel.select(MediaPanel.Tab.GIF)
+        assertTrue("${panel.layoutParams.height} > $normal", panel.layoutParams.height > normal * 1.2)
+        panel.select(MediaPanel.Tab.EMOJI)
+        assertEquals(normal, panel.layoutParams.height)
+    }
+
+    @Test fun boostIsOnlyOfferedWhenSwitchedOn() {
+        val h = KeyboardHarness { it.voiceAccelButton = false; it.groqKey = "gsk_test" }
+        val voice: VoiceInput = h.field("voice")
+        assertFalse(voice.canBoost())
+        // In Passwort- und Inkognito-Feldern nie
+        h.prefs.voiceAccelButton = true
+        voice.nurOffline = true
+        assertFalse(voice.canBoost())
+        // Ohne Aufnahme gibt es nichts zu senden
+        assertFalse(voice.boostNow())
+    }
+
     @Test fun gifsNeedNoKey() {
         val prefs = Prefs(RuntimeEnvironment.getApplication())
         assertEquals(GifClient.Source.COMMONS, GifClient(prefs, "").source)

@@ -227,13 +227,44 @@ class SettingsActivity : Activity() {
             step(3, "Mikrofon erlauben (zum Diktieren)", mic) { askMic() }
         }
 
+        // ---- Autokorrektur
+        card("Autokorrektur")
+        val level = prefs.autocorrectLevel
+        val levels = RadioGroup(this)
+        listOf(
+            "Aus: Fehler nur markieren",
+            "Vorsichtig: nur ganz klare Vertipper",
+            "Normal: eindeutige Fehler",
+            "Stark: auch stärker verschriebene Wörter",
+        ).forEachIndexed { i, title ->
+            levels.addView(RadioButton(this).apply {
+                id = View.generateViewId()
+                text = title
+                setTextColor(textColor)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
+                isChecked = i == level
+                setOnClickListener { prefs.autocorrectLevel = i; build() }
+            })
+        }
+        card!!.addView(levels)
+        hint(when (level) {
+            0 -> "Oben in der Leiste stehen die Verbesserungen zum Antippen."
+            1 -> "Ersetzt fast nur Nachbartasten und fehlende Umlaute. Im Zweifel bleibt dein Wort stehen."
+            2 -> "Ersetzt, wenn ein Wort klar besser passt als alle anderen."
+            else -> "Ersetzt am meisten, liegt aber öfter daneben, vor allem bei Namen und Dialekt."
+        } + if (level > 0) " ⌫ direkt danach macht es rückgängig." else "")
+        if (level > 0) {
+            switch("Hauptwörter groß schreiben", prefs.autocorrectCaps) { prefs.autocorrectCaps = it }
+            hint("„das auto“ wird gleich zu „das Auto“. Aus: nur blau markieren.")
+            switch("Wörter davor berücksichtigen", prefs.autocorrectContext) { prefs.autocorrectContext = it }
+            hint("An: Der Satz hilft bei der Auswahl. Aus: Es zählt nur das einzelne Wort.")
+        }
+
         // ---- Tippen
         card("Tippen")
         switch("Wischen zum Schreiben", prefs.gestureTyping) { prefs.gestureTyping = it }
         switch("Bairisch verstehen", prefs.bavarian) { prefs.bavarian = it }
         hint("Kennt „i hob“, „des is ned“, „griaß di“, „pfiat di“ und über 40.000 bairische Wörter: keine roten Markierungen, passende Vorschläge, und die Treffhilfe rechnet mit Bairisch. Deutsch und Englisch gehen weiterhin.")
-        switch("Autokorrektur", prefs.autocorrect) { prefs.autocorrect = it }
-        hint("Aus: Tippfehler werden nur rot markiert. An: eindeutige Fehler werden ersetzt, ⌫ macht es rückgängig.")
         switch("Fehler markieren", prefs.markTypos) { prefs.markTypos = it }
         hint("Rot unterkringelt: unbekanntes Wort (Tippfehler?). Blau: das Wort gibt es, aber hier gehört es anders geschrieben – meist groß („das Auto“). Oben in der Leiste steht dann die Verbesserung. Setzt du den Cursor später hinter ein Wort, wird es erneut geprüft.")
         switch("Vorschläge auch im Browser", prefs.suggestEverywhere) { prefs.suggestEverywhere = it }
@@ -380,7 +411,7 @@ class SettingsActivity : Activity() {
             })
             switch("Knopf „⚡ Online beschleunigen“ zeigen", prefs.voiceAccelButton) { prefs.voiceAccelButton = it; build() }
             hint(if (prefs.voiceAccelButton)
-                "An: Während ein Diktat auf dem Handy verbessert wird, steht oben „⚡ Online“. Nur wenn du ihn antippst, geht genau diese eine Aufnahme an Groq – meist in 1 bis 2 Sekunden fertig. Ohne Antippen bleibt alles auf dem Handy."
+                "An: Schon beim Sprechen steht oben „⚡ Online“, auch noch beim Erkennen und Verbessern. Nur wenn du ihn antippst, geht genau diese eine Aufnahme an Groq – meist in 1 bis 2 Sekunden fertig. Ohne Antippen bleibt alles auf dem Handy."
             else "Aus (Standard): Der Knopf wird nicht angezeigt. Sinnvoll, wenn „Groq benutzen“ aus ist und du nur ab und zu online beschleunigen willst.")
             button("Groq-Schlüssel entfernen") { prefs.groqKey = ""; groqOk = null; prefs.useGroq = false; build() }
         }
