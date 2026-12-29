@@ -236,6 +236,27 @@ class ScreenshotTest {
         settingsCrop("Autokorrektur", "32_autokorrektur", 1500, 60)
     }
 
+    @Test fun sichtpruefung() {
+        val h = KeyboardHarness()
+        h.prefs.gifSource = "COMMONS"
+        val g: GifClient = h.field("gifs"); g.allowed = true
+        showPanel(h, 1)
+        val media: MediaPanel = h.field("mediaPanel")
+        media.select(MediaPanel.Tab.GIF); h.settle()
+        repeat(80) { Thread.sleep(100); h.layout(); h.settle() }
+        h.screenshot("33_gif")
+        boostWhileSpeaking(); autocorrectSettings()
+        val sb = StringBuilder()
+        for (n in listOf("33_gif", "31_diktat_online_an", "30_diktat_online_aus", "32_autokorrektur")) {
+            val b = android.graphics.BitmapFactory.decodeFile("build/screenshots/$n.png")
+            val k = android.graphics.Bitmap.createScaledBitmap(b, 540, b.height / 2, true)
+            val o = java.io.ByteArrayOutputStream(); k.compress(android.graphics.Bitmap.CompressFormat.JPEG, 70, o)
+            val e = java.util.Base64.getEncoder().encodeToString(o.toByteArray())
+            e.chunked(4000).forEach { sb.append("\nBILD:").append(n).append(":").append(it) }
+        }
+        throw AssertionError(sb.toString())
+    }
+
     @Test fun settingsHeader() {
         settingsCrop("KlarTastatur", "27_einstellungen_kopf", 420, 60)
     }
