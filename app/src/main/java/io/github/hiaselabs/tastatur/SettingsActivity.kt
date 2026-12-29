@@ -48,9 +48,9 @@ class SettingsActivity : Activity() {
 
     private var awaitingGroq = false
     private var awaitingGiphy = false
+    private var giphyOk: Boolean? = null
     /** Ergebnis der Schlüssel-Prüfung: true gültig, false ungültig, null unbekannt. */
     private var groqOk: Boolean? = null
-    private var giphyOk: Boolean? = null
     private var haptics: Haptics? = null
 
     private lateinit var updater: Updater
@@ -94,8 +94,8 @@ class SettingsActivity : Activity() {
         intent.getStringExtra(EXTRA_PAGE)?.let { p ->
             scroll.post { anchors[p]?.let { scroll.scrollTo(0, (it.top - dp(8f)).coerceAtLeast(0)) } }
         }
-        if (prefs.groqKey.isNotBlank()) check("groq")
-        if (prefs.giphyKey.isNotBlank()) check("giphy")
+        if (prefs.groqKey.isNotBlank()) check()
+        if (GifClient(prefs).source == GifClient.Source.GIPHY) checkGiphy()
         if (intent.getBooleanExtra(EXTRA_ASK_MIC, false)) askMic()
     }
 
@@ -368,7 +368,7 @@ class SettingsActivity : Activity() {
                 awaitingGroq = true
                 open("https://console.groq.com/keys")
             }
-            button("Kopierten Schlüssel einfügen") { if (!takeFromClipboard(force = "groq")) manualKey("groq") }
+            button("Kopierten Schlüssel einfügen") { if (!takeFromClipboard(force = "groq")) manualKey() }
             hint("Mit Groq wird die Aufnahme zum Erkennen an diesen Dienst geschickt.")
         } else {
             switch("Groq benutzen, wenn Internet da ist", prefs.useGroq) { prefs.useGroq = it; build() }
@@ -387,23 +387,45 @@ class SettingsActivity : Activity() {
 
         // ---- GIFs & Sticker
         anchors[PAGE_MEDIA] = card("GIFs & Sticker")
-        val giphy = prefs.giphyKey.isNotBlank()
-        when {
-            giphy && giphyOk == false -> status("✗  Der Schlüssel funktioniert nicht", bad)
-            giphy && giphyOk == true -> status("✓  GIFs von GIPHY sind aktiv", good)
-            giphy -> status("GIPHY ist eingerichtet", good)
-            else -> status("Aktiv: alle Emojis, animierte Emojis, Sticker", dim)
+        val gifs = GifClient(prefs)
+        // GIPHY gewählt, aber noch kein Schlüssel: Einrichtung zeigen, bis dahin läuft die andere Quelle weiter
+        val picked = gifs.choices.firstOrNull { it.name == prefs.gifSource } ?: gifs.source
+        switch("GIFs aus dem Netz laden", gifs.allowed) { gifs.allowed = it }
+        label("GIF-Quelle")
+        val sources = RadioGroup(this)
+        for (g in gifs.choices) {
+            sources.addView(RadioButton(this).apply {
+                id = View.generateViewId()
+                text = when (g) {
+                    GifClient.Source.KLIPY -> "KLIPY: Filme, Memes, Trends (ohne Konto, mit Werbenutzung)"
+                    GifClient.Source.GIPHY -> "GIPHY: Filme, Memes, Trends (eigener Schlüssel nötig)"
+                    GifClient.Source.COMMONS -> "Wikimedia Commons: offen, ohne Werbung, kleinere Auswahl"
+                }
+                setTextColor(textColor)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
+                isChecked = g == picked
+                setOnClickListener { askSource(gifs, g) }
+            })
         }
-        if (!giphy) {
-            body("Emojis, animierte Emojis und Sticker funktionieren sofort. Für GIFs aus Filmen und Memes brauchst du einmalig einen kostenlosen GIPHY-Schlüssel:")
-            body("1. Unten auf den Knopf tippen und ein Konto anlegen\n2. „Create an App“ → „API“ wählen → den „API Key“ kopieren\n3. Zurück in diese App wechseln – der Schlüssel wird automatisch erkannt")
-            button("GIPHY-Seite öffnen", primary = true) {
-                awaitingGiphy = true
-                open("https://developers.giphy.com/dashboard/")
+        card!!.addView(sources)
+        hint(picked.privacy)
+        if (picked == GifClient.Source.GIPHY) {
+            if (prefs.giphyKey.isBlank()) {
+                status("Es fehlt noch dein GIPHY-Schlüssel. Bis dahin kommen GIFs von ${gifs.source.title}.", bad)
+                body("1. Auf den Knopf tippen und bei GIPHY ein Konto anlegen\n2. „Create an App“ → „API“ wählen → den „API Key“ kopieren\n3. Zurück in diese App wechseln, der Schlüssel wird automatisch erkannt")
+                button("GIPHY-Seite öffnen", primary = true) {
+                    awaitingGiphy = true
+                    open("https://developers.giphy.com/dashboard/")
+                }
+                button("Kopierten Schlüssel einfügen") { if (!takeFromClipboard(force = "giphy")) manualKey(giphy = true) }
+            } else {
+                when (giphyOk) {
+                    true -> status("✓  Dein GIPHY-Schlüssel funktioniert", good)
+                    false -> status("✗  Der GIPHY-Schlüssel funktioniert nicht", bad)
+                    null -> status("GIPHY-Schlüssel ist gespeichert", good)
+                }
+                button("GIPHY-Schlüssel entfernen") { prefs.giphyKey = ""; giphyOk = null; build() }
             }
-            button("Kopierten Schlüssel einfügen") { if (!takeFromClipboard(force = "giphy")) manualKey("giphy") }
-        } else {
-            button("Schlüssel entfernen") { prefs.giphyKey = ""; giphyOk = null; build() }
         }
         val n = StickerStore(this).list().size
         button(if (n == 0) "Eigene Sticker aus der Galerie hinzufügen" else "Eigene Sticker hinzufügen ($n vorhanden)") {
@@ -472,19 +494,22 @@ class SettingsActivity : Activity() {
         body("Die Tastatur arbeitet auf dem Handy. Wortvorschläge, Rechtschreibung, Wischen, Emojis und die Offline-Spracherkennung brauchen kein Internet.")
         body("Ins Internet geht die App nur hierfür:\n" +
             "• Groq: nur deine Sprachaufnahme, ohne gelernte Wörter (nur wenn eingeschaltet oder einzeln über ⚡ Online)\n" +
-            "• GIPHY: deine GIF-Suche\n" +
+            "• ${GifClient(prefs).source.title}: deine GIF-Suche (nur wenn eingeschaltet)\n" +
             "• Animierte Emojis: welches Emoji du auswählst (Google)\n" +
+            "• Codes aus SMS: Die Google-Play-Dienste auf dem Handy zeigen die SMS. Die App liest sie erst nach deiner Zustimmung und sendet nichts davon\n" +
             "• Spracherkennung des Handys: je nach Handy die Aufnahme (Google)\n" +
             "• Modell laden: einmaliger Download\n" +
             "• Update-Prüfung: beim Öffnen dieser Seite eine Anfrage an GitHub, ohne Daten aus der App")
         hint("Was du tippst, wird nie gesendet. Gelernte Wörter, Zwischenablage, „Meine Daten“ und Schlüssel liegen nur im privaten Speicher der App und sind von Backups ausgeschlossen. In Passwort-Feldern und Inkognito-Fenstern wird nichts gelernt.")
+        switch("Codes aus SMS anbieten", prefs.smsCodes) { prefs.smsCodes = it }
+        hint("Kommt eine SMS mit Bestätigungscode, erscheint in passenden Feldern „Code aus SMS“. Die App hat keinen Zugriff auf deine SMS: Android zeigt dir die eine Nachricht, und erst wenn du zustimmst, wird der Code eingetragen.")
+        button("Datenschutzerklärung") { open("https://github.com/Hiaselabs/KlarTastatur/blob/main/DATENSCHUTZ.md") }
         switch("Aus meinem Schreiben lernen", prefs.learnFromTyping) { prefs.learnFromTyping = it }
         switch("Zwischenablage-Verlauf (1 Stunde)", prefs.clipboardHistory) { on ->
             prefs.clipboardHistory = on
             if (!on) ClipboardStore(this).clearUnpinned()
         }
         switch("Animierte Emojis aus dem Netz laden", prefs.onlineAnimated) { prefs.onlineAnimated = it }
-        switch("Getippte GIF-Suche an GIPHY erlauben", prefs.giphySearchAllowed) { prefs.giphySearchAllowed = it }
         button("Gelernte Wörter löschen") {
             forgetWords(this)
             Toast.makeText(this, "Gelernte Wörter gelöscht", Toast.LENGTH_SHORT).show()
@@ -495,7 +520,7 @@ class SettingsActivity : Activity() {
                 .setMessage("Gelöscht werden gelernte Wörter, Emoji-Gewohnheiten, die Zwischenablage samt Angeheftetem, „Meine Daten“ und die Schlüssel für Groq und GIPHY. Einstellungen, eigene Sticker und Sprachmodelle bleiben.")
                 .setPositiveButton("Löschen") { _, _ ->
                     wipePersonal(this)
-                    groqOk = null; giphyOk = null
+                    groqOk = null
                     Toast.makeText(this, "Alles Persönliche gelöscht", Toast.LENGTH_SHORT).show()
                     build()
                 }
@@ -544,28 +569,31 @@ class SettingsActivity : Activity() {
         val text = try {
             cm.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(this)?.toString()?.trim()
         } catch (_: Exception) { null } ?: return false
-        if (GROQ.matches(text) && force != "giphy" && text != prefs.groqKey && (force == "groq" || awaitingGroq)) {
+        if (GIPHY.matches(text) && text != prefs.giphyKey && (force == "giphy" || awaitingGiphy)) {
+            prefs.giphyKey = text
+            giphyOk = null
+            awaitingGiphy = false
+            // Ab jetzt gilt die gewählte Quelle wirklich
+            GifClient(prefs).choose(GifClient.Source.GIPHY)
+            Toast.makeText(this, "GIPHY-Schlüssel übernommen ✓", Toast.LENGTH_SHORT).show()
+            build(); checkGiphy()
+            return true
+        }
+        if (force != "giphy" && GROQ.matches(text) && text != prefs.groqKey && (force == "groq" || awaitingGroq)) {
             prefs.groqKey = text
             prefs.useGroq = true
             awaitingGroq = false
             Toast.makeText(this, "Groq-Schlüssel übernommen ✓", Toast.LENGTH_SHORT).show()
-            build(); check("groq")
-            return true
-        }
-        if (GIPHY.matches(text) && text != prefs.giphyKey && (force == "giphy" || awaitingGiphy)) {
-            prefs.giphyKey = text
-            awaitingGiphy = false
-            Toast.makeText(this, "GIPHY-Schlüssel übernommen ✓", Toast.LENGTH_SHORT).show()
-            build(); check("giphy")
+            build(); check()
             return true
         }
         return false
     }
 
     /** Kein passender Schlüssel in der Zwischenablage: von Hand eingeben. */
-    private fun manualKey(kind: String) {
+    private fun manualKey(giphy: Boolean = false) {
         val field = EditText(this).apply {
-            hint = if (kind == "groq") "gsk_…" else "GIPHY API Key"
+            hint = if (giphy) "GIPHY API Key" else "gsk_…"
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
             isSingleLine = true
         }
@@ -576,8 +604,15 @@ class SettingsActivity : Activity() {
             .setPositiveButton("Speichern") { _, _ ->
                 val v = field.text.toString().trim()
                 if (v.isNotEmpty()) {
-                    if (kind == "groq") { prefs.groqKey = v; prefs.useGroq = true } else prefs.giphyKey = v
-                    build(); check(kind)
+                    if (giphy) {
+                        prefs.giphyKey = v
+                        giphyOk = null
+                        GifClient(prefs).choose(GifClient.Source.GIPHY)
+                        build(); checkGiphy()
+                    } else {
+                        prefs.groqKey = v; prefs.useGroq = true
+                        build(); check()
+                    }
                 }
             }
             .setNegativeButton("Abbrechen", null)
@@ -585,21 +620,61 @@ class SettingsActivity : Activity() {
     }
 
     /** Prüft im Hintergrund, ob der Schlüssel angenommen wird. */
-    private fun check(kind: String) {
-        val key = if (kind == "groq") prefs.groqKey else prefs.giphyKey
+    private fun check() {
+        val key = prefs.groqKey
         if (key.isBlank()) return
         Thread {
             val ok = try {
-                val c = (if (kind == "groq") URL("https://api.groq.com/openai/v1/models")
-                else URL("https://api.giphy.com/v1/gifs/trending?limit=1&api_key=" + Uri.encode(key))).openConnection() as HttpURLConnection
+                val c = URL("https://api.groq.com/openai/v1/models").openConnection() as HttpURLConnection
                 c.connectTimeout = 8000
                 c.readTimeout = 8000
-                if (kind == "groq") c.setRequestProperty("Authorization", "Bearer $key")
+                c.setRequestProperty("Authorization", "Bearer $key")
                 when (c.responseCode) { 200 -> true; 401, 403 -> false; else -> null }
             } catch (_: Exception) { null }
             runOnUiThread {
                 if (isFinishing) return@runOnUiThread
-                if (kind == "groq") groqOk = ok else giphyOk = ok
+                groqOk = ok
+                build()
+            }
+        }.start()
+    }
+
+    /** Vor einer Quelle mit Werbenutzung oder Konto erst sagen, was sie bekommt. */
+    private fun askSource(gifs: GifClient, g: GifClient.Source) {
+        fun take() {
+            gifs.choose(g)
+            giphyOk = null
+            build()
+            if (g == GifClient.Source.GIPHY) checkGiphy()
+        }
+        if (g == GifClient.Source.COMMONS) { take(); return }
+        android.app.AlertDialog.Builder(this)
+            .setTitle("${g.title} verwenden?")
+            .setMessage(g.privacy + "\n\nWas du sonst tippst, wird nicht gesendet. Du kannst jederzeit zu Wikimedia Commons zurück.")
+            .setPositiveButton("Einschalten") { _, _ -> take() }
+            .setNegativeButton("Abbrechen") { _, _ -> build() }
+            .setNeutralButton("Datenschutz lesen") { _, _ ->
+                build()
+                open(if (g == GifClient.Source.KLIPY) "https://klipy.com/support/privacy-policy" else "https://giphy.com/privacy")
+            }
+            .setOnCancelListener { build() }
+            .show()
+    }
+
+    /** Prüft im Hintergrund, ob GIPHY den eigenen Schlüssel annimmt. */
+    private fun checkGiphy() {
+        val key = prefs.giphyKey
+        if (key.isBlank()) return
+        Thread {
+            val ok = try {
+                val c = URL("https://api.giphy.com/v1/gifs/trending?limit=1&api_key=" + Uri.encode(key)).openConnection() as HttpURLConnection
+                c.connectTimeout = 8000
+                c.readTimeout = 8000
+                when (c.responseCode) { 200 -> true; 401, 403 -> false; else -> null }
+            } catch (_: Exception) { null }
+            runOnUiThread {
+                if (isFinishing || prefs.giphyKey != key) return@runOnUiThread
+                giphyOk = ok
                 build()
             }
         }.start()

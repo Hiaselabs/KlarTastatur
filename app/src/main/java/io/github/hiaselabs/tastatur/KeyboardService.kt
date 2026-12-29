@@ -64,6 +64,7 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener, VoiceInput.
         const val TYPO_SCAN_CHARS = 400
         /** Höhe der Leiste über den Tasten in dp (wie bei Gboard). */
         private const val BAR_DP = 43f
+        private const val SEARCH_PREFIX = "🔍 "
     }
 
     private enum class Panel { KEYBOARD, MEDIA, CLIPBOARD, EDIT }
@@ -97,7 +98,7 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener, VoiceInput.
     private lateinit var voice: VoiceInput
     private lateinit var haptics: Haptics
     private lateinit var decoder: GestureDecoder
-    private lateinit var giphy: GiphyClient
+    private lateinit var gifs: GifClient
     private lateinit var stickers: StickerStore
     private val main = Handler(Looper.getMainLooper())
     private val worker = Executors.newSingleThreadExecutor()
@@ -126,6 +127,12 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener, VoiceInput.
     private lateinit var fillScroll: HorizontalScrollView
     private var fillKey: String? = null
     private var clipPanel: View? = null
+    private var smsCodes: SmsCodes? = null
+    /** In dieses Feld kann ein Bestätigungscode gehören. */
+    private var codeField = false
+    /** App, in der „Code aus SMS“ angetippt wurde, und bis wann dort von selbst eingetragen wird. */
+    private var codeTarget: String? = null
+    private var codeTargetUntil = 0L
     private var clipAdapter: ClipAdapter? = null
     private var editPanel: View? = null
     private var selectCell: TextView? = null
@@ -204,6 +211,8 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener, VoiceInput.
     /** GIF-/Sticker-Suche: Tastatur tippt in das Suchfeld statt in die App. */
     private var searchTarget: MediaPanel.Tab? = null
     private val searchQuery = StringBuilder()
+    /** Schreibmarke im Suchfeld (0 = ganz vorne). */
+    private var searchCaret = 0
 
     private fun dp(v: Float) = (v * resources.displayMetrics.density).toInt()
 
@@ -222,11 +231,12 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener, VoiceInput.
         personal = PersonalData(this)
         voice = VoiceInput(this, prefs).also { it.callback = this }
         decoder = GestureDecoder(engine)
-        giphy = GiphyClient(prefs)
+        gifs = GifClient(prefs)
         stickers = StickerStore(this)
     }
 
     override fun onDestroy() {
+        smsCodes?.stop()
         clip.stop()
         voice.cancel()
         engine.save()
@@ -251,6 +261,7 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener, VoiceInput.
         val hRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         mainCol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         bar = buildBar()
+        mainCol.addView(buildSearchHits(), LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48f)))
         mainCol.addView(bar, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(BAR_DP)))
         keyboard = KeyboardView(this, theme).also { it.listener = this }
         content = FrameLayout(this)
@@ -303,7 +314,9 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener, VoiceInput.
         gestureAlts = null
         lastWasGesture = false
         lastAutocorrect = null
-        endSearch()
+        // Manche Apps melden nach jedem eingefügten Emoji dasselbe Feld neu – dann weitersuchen
+        val keepSearch = restarting && searchTarget != null
+        if (!keepSearch) endSearch()
         endResize()
         toolbarForced = null
         selecting = false
@@ -364,7 +377,7 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener, VoiceInput.
             (!appWantsNone || prefs.suggestEverywhere)
         // Markierungen im Text nur, wo die App Rechtschreibhilfe nicht abgeschaltet hat
         marksInText = !appWantsNone
-        mode = if (field == FieldKind.NUMBER || field == FieldKind.PHONE) Mode.NUMPAD else Mode.LETTERS
+        mode = if (!keepSearch && (field == FieldKind.NUMBER || field == FieldKind.PHONE)) Mode.NUMPAD else Mode.LETTERS
         applyLayout()
         keyboard.enterLabel = enterLabel(info)
         // In den Einstellungen wurde „Gelernte Wörter löschen“ gedrückt?
@@ -378,7 +391,38 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener, VoiceInput.
         clip.capture()
         showPanel(Panel.KEYBOARD)
         updateAutoShift()
+        watchForCode(info)
         refreshSuggestions()
+    }
+
+    /** Bei Anmeldefeldern auf eine SMS mit Code achten. Angezeigt wird sie nur, wo ein Code hingehört. */
+    private fun watchForCode(info: EditorInfo) {
+        codeField = prefs.smsCodes && SmsCodes.isCodeField(info)
+        if (!prefs.smsCodes) { SmsCodes.forget(); return }
+        if (codeField || field == FieldKind.PASSWORD || fieldDataKind == PersonalData.Kind.PHONE || fieldDataKind == PersonalData.Kind.EMAIL) {
+            (smsCodes ?: SmsCodes(this) { fillKey = null; if (isInputViewShown) refreshSuggestions() }.also { smsCodes = it }).listen()
+        }
+        // Gerade zugestimmt und zurück in derselben App: ins leere Codefeld gleich eintragen
+        val code = SmsCodes.code
+        if (codeField && code != null && info.packageName == codeTarget && SystemClock.elapsedRealtime() < codeTargetUntil) {
+            val ic = currentInputConnection
+            val empty = ic != null && ic.getTextBeforeCursor(1, 0).isNullOrEmpty() && ic.getTextAfterCursor(1, 0).isNullOrEmpty()
+            if (empty) enterCode(code)
+        }
+    }
+
+    private fun enterCode(code: String) {
+        lastEditTime = SystemClock.uptimeMillis()
+        currentInputConnection?.commitText(code, 1)
+        SmsCodes.forget()
+        codeTarget = null
+        fillKey = null
+    }
+
+    private fun askForCode() {
+        codeTarget = currentInputEditorInfo?.packageName
+        codeTargetUntil = SystemClock.elapsedRealtime() + 90_000
+        startActivity(Intent(this, SmsCodeActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION))
     }
 
     override fun onFinishInputView(finishingInput: Boolean) {
@@ -471,8 +515,7 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener, VoiceInput.
 
     override fun onChar(text: String) {
         if (searchTarget != null) {
-            searchQuery.append(text)
-            updateSearchUi()
+            searchInsert(text)
             if (keyboard.shift == ShiftState.ON) keyboard.shift = ShiftState.OFF
             return
         }
@@ -528,10 +571,14 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener, VoiceInput.
         if (searchTarget != null) {
             when (type) {
                 KeyType.DELETE -> {
-                    if (searchQuery.isNotEmpty()) searchQuery.setLength(searchQuery.length - 1)
+                    if (searchCaret > 0) {
+                        val from = Character.offsetByCodePoints(searchQuery, searchCaret, -1)
+                        searchQuery.delete(from, searchCaret)
+                        searchCaret = from
+                    }
                     updateSearchUi(); return
                 }
-                KeyType.SPACE -> { searchQuery.append(' '); updateSearchUi(); return }
+                KeyType.SPACE -> { searchInsert(" "); return }
                 KeyType.ENTER -> { runSearch(); return }
                 KeyType.EMOJI -> return
                 else -> {}
@@ -674,6 +721,15 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener, VoiceInput.
     }
 
     override fun onDeleteWord() {
+        if (searchTarget != null) {
+            // In der Suche nur das Suchwort ändern, nie den Text in der App
+            val before = searchQuery.substring(0, searchCaret)
+            val from = before.trimEnd().lastIndexOf(' ') + 1
+            searchQuery.delete(from, searchCaret)
+            searchCaret = from
+            updateSearchUi()
+            return
+        }
         settleVoice()
         val ic = currentInputConnection ?: return
         if (composing.isNotEmpty()) {
@@ -690,6 +746,12 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener, VoiceInput.
     }
 
     override fun onCursorMove(steps: Int) {
+        if (searchTarget != null) {
+            searchCaret = (searchCaret + steps).coerceIn(0, searchQuery.length)
+            if (searchCaret in 1 until searchQuery.length && searchQuery[searchCaret].isLowSurrogate()) searchCaret--
+            updateSearchUi()
+            return
+        }
         settleVoice()
         val ic = currentInputConnection ?: return
         if (composing.isNotEmpty()) {
@@ -701,6 +763,7 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener, VoiceInput.
     }
 
     override fun onCursorMoveVertical(steps: Int) {
+        if (searchTarget != null) return
         settleVoice()
         val ic = currentInputConnection ?: return
         if (composing.isNotEmpty()) {
@@ -1861,16 +1924,21 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener, VoiceInput.
             ellipsize = TextUtils.TruncateAt.START
             setPadding(dp(12f), dp(6f), dp(12f), dp(6f))
             background = GradientDrawable().apply { setColor(theme.key); cornerRadius = dp(18f).toFloat() }
+            contentDescription = "Suchfeld"
+            // Antippen setzt die Schreibmarke an diese Stelle
+            setOnTouchListener { v, e ->
+                if (e.action == MotionEvent.ACTION_UP) {
+                    val at = getOffsetForPosition(e.x, e.y) - SEARCH_PREFIX.length
+                    // Die gezeichnete Schreibmarke ist selbst ein Zeichen
+                    searchCaret = (if (at > searchCaret) at - 1 else at).coerceIn(0, searchQuery.length)
+                    haptics.tap()
+                    updateSearchUi()
+                    v.performClick()
+                }
+                true
+            }
         }
         searchRow.addView(searchText, LinearLayout.LayoutParams(0, dp(36f), 1f).apply { gravity = Gravity.CENTER_VERTICAL })
-        // Emoji-Suche: Treffer erscheinen schon beim Tippen direkt in der Leiste
-        searchHits = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-        searchHitsScroll = android.widget.HorizontalScrollView(this).apply {
-            isHorizontalScrollBarEnabled = false
-            visibility = View.GONE
-            addView(searchHits, ViewGroup.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT))
-        }
-        searchRow.addView(searchHitsScroll, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1.6f))
         searchButton = barButton("Suchen") { runSearch() }.apply {
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f); setTextColor(theme.accent); setTypeface(null, Typeface.BOLD)
         }
@@ -1983,7 +2051,7 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener, VoiceInput.
         }
         when (p) {
             Panel.MEDIA -> {
-                val v = mediaPanel ?: MediaPanel(this, theme, giphy, stickers, this).also { mediaPanel = it }
+                val v = mediaPanel ?: MediaPanel(this, theme, gifs, stickers, this).also { mediaPanel = it }
                 attach(v)
                 v.refreshRecents()
                 v.prefetch()
@@ -2324,7 +2392,7 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener, VoiceInput.
 
     private fun toast(msg: String) = Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
 
-    override fun commitGif(item: GiphyClient.Item, sticker: Boolean) {
+    override fun commitGif(item: GifClient.Item, sticker: Boolean) {
         settleVoice()
         if (!supportsMime("image/gif")) {
             // App kann keine GIFs empfangen: Link einfügen
@@ -2339,7 +2407,7 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener, VoiceInput.
                 val bytes = ImageLoader.cached(item.fullUrl) ?: Net.get(item.fullUrl)
                 // Alte Dateien aufräumen
                 shareDir().listFiles()?.filter { System.currentTimeMillis() - it.lastModified() > 3600_000 }?.forEach { it.delete() }
-                val f = File(shareDir(), "giphy_${item.id.filter { it.isLetterOrDigit() }}.gif")
+                val f = File(shareDir(), "gif_${item.id.filter { it.isLetterOrDigit() }}.gif")
                 f.writeBytes(bytes)
                 main.post {
                     if (!commitImage(MediaProvider.uriFor("share", f.name), "image/gif", "GIF", item.pageUrl)) {
@@ -2434,9 +2502,29 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener, VoiceInput.
 
     // ---------------------------------------------------------------- Suche (GIF/Sticker)
 
-    override fun startSearch(tab: MediaPanel.Tab) {
+    /** Zeile über der Suche: Emoji-Treffer schon beim Tippen, wie bei Gboard. */
+    private fun buildSearchHits(): View {
+        searchHits = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        searchHitsScroll = android.widget.HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            visibility = View.GONE
+            setPadding(dp(4f), 0, dp(4f), 0)
+            addView(searchHits, ViewGroup.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        }
+        return searchHitsScroll
+    }
+
+    private fun searchInsert(text: String) {
+        searchQuery.insert(searchCaret, text)
+        searchCaret += text.length
+        updateSearchUi()
+    }
+
+    override fun startSearch(tab: MediaPanel.Tab, query: String) {
         searchTarget = tab
         searchQuery.setLength(0)
+        searchQuery.append(query)
+        searchCaret = query.length
         showPanel(Panel.KEYBOARD)
         mode = Mode.LETTERS
         applyLayout()
@@ -2446,47 +2534,49 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener, VoiceInput.
     }
 
     private fun updateSearchUi() {
-        val target = when (searchTarget) {
-            MediaPanel.Tab.STICKER -> "Sticker"
-            MediaPanel.Tab.EMOJI -> "Emojis"
-            else -> "GIFs"
+        val hint = when {
+            searchTarget == MediaPanel.Tab.EMOJI -> "Emojis suchen"
+            gifs.source == GifClient.Source.KLIPY -> gifs.source.placeholder
+            searchTarget == MediaPanel.Tab.STICKER -> "Sticker suchen"
+            else -> gifs.source.placeholder
         }
-        searchText.text = if (searchQuery.isEmpty()) "🔍 $target suchen …" else "🔍 $searchQuery▏"
+        searchText.text = SEARCH_PREFIX + if (searchQuery.isEmpty()) "▏$hint" else StringBuilder(searchQuery).insert(searchCaret, "▏")
         searchText.setTextColor(if (searchQuery.isEmpty()) theme.hint else theme.text)
         updateSearchHits()
     }
 
-    /** Emoji-Treffer zur aktuellen Eingabe; Antippen fügt das Emoji sofort ein. */
+    /** Emoji-Treffer zur aktuellen Eingabe (ohne Eingabe: zuletzt verwendete); Antippen fügt sofort ein. */
     private fun updateSearchHits() {
         val emoji = searchTarget == MediaPanel.Tab.EMOJI
         val q = searchQuery.toString().trim()
-        val found = if (emoji && q.isNotEmpty()) {
-            EmojiData.ensureLoaded(this)
-            EmojiData.search(q, 30)
-        } else emptyList()
+        val found = when {
+            !emoji -> emptyList()
+            q.isEmpty() -> mediaPanel?.recentEmojis().orEmpty().take(20)
+            else -> { EmojiData.ensureLoaded(this); EmojiData.search(q, 40).map { it.text } }
+        }
         searchHits.removeAllViews()
         for (e in found) {
             searchHits.addView(TextView(this).apply {
-                text = e.text
+                text = e
                 gravity = Gravity.CENTER
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 22f)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 26f)
                 setTextColor(theme.text)
                 background = rippleBg()
-                setOnClickListener { haptics.tap(); commitEmoji(e.text) }
-            }, LinearLayout.LayoutParams(dp(42f), ViewGroup.LayoutParams.MATCH_PARENT))
+                setOnClickListener { haptics.tap(); commitEmoji(e) }
+            }, LinearLayout.LayoutParams(dp(46f), ViewGroup.LayoutParams.MATCH_PARENT))
         }
         if (emoji && q.isNotEmpty() && found.isEmpty()) {
             searchHits.addView(TextView(this).apply {
-                text = "nichts gefunden"
+                text = "Kein Emoji für „$q“ gefunden"
                 gravity = Gravity.CENTER
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
                 setTextColor(theme.hint)
-                setPadding(dp(8f), 0, dp(8f), 0)
+                setPadding(dp(12f), 0, dp(12f), 0)
             }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT))
         }
         searchHitsScroll.scrollTo(0, 0)
-        searchHitsScroll.visibility = if (emoji && q.isNotEmpty()) View.VISIBLE else View.GONE
-        searchButton.visibility = if (emoji && q.isNotEmpty()) View.GONE else View.VISIBLE
+        searchHitsScroll.visibility = if (emoji && searchHits.childCount > 0) View.VISIBLE else View.GONE
+        searchButton.text = if (emoji) "Alle" else "Suchen"
     }
 
     private fun runSearch() {
@@ -2501,6 +2591,8 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener, VoiceInput.
         if (searchTarget == null) return
         searchTarget = null
         searchQuery.setLength(0)
+        searchCaret = 0
+        searchHitsScroll.visibility = View.GONE
         updateBar()
         applyLayout()
     }
@@ -2529,9 +2621,8 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener, VoiceInput.
             return
         }
         if (searchTarget != null) {
-            if (searchQuery.isNotEmpty() && !searchQuery.endsWith(" ")) searchQuery.append(' ')
-            searchQuery.append(words[0])
-            updateSearchUi()
+            val space = searchCaret > 0 && searchQuery[searchCaret - 1] != ' '
+            searchInsert((if (space) " " else "") + words[0])
             return
         }
         val ic = currentInputConnection ?: return
@@ -2624,9 +2715,12 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener, VoiceInput.
         if (!::fillChips.isInitialized) return false
         val m = manager?.takeIf { searchTarget == null }
         // Im E-Mail-Feld nur, solange es leer ist oder ohnehin etwas in der Zeile steht
-        val active = inlineViews.isNotEmpty() || personalShown.isNotEmpty() || (m != null && (managerFull || fieldEmpty))
+        val smsCode = if (codeField && searchTarget == null) SmsCodes.code else null
+        val smsWaiting = codeField && searchTarget == null && smsCode == null && SmsCodes.waiting()
+        val active = smsCode != null || smsWaiting || inlineViews.isNotEmpty() || personalShown.isNotEmpty() || (m != null && (managerFull || fieldEmpty))
         val clipNow = if (active) recentClip() else null
         val key = buildString {
+            append(smsCode).append(smsWaiting).append('|')
             append(clipNow?.time).append('|').append(m?.pkg).append(managerFull).append('|')
             for (v in inlineViews) append(System.identityHashCode(v)).append(',')
             append('|')
@@ -2636,6 +2730,11 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener, VoiceInput.
         fillKey = key
         fillChips.removeAllViews()
         if (!active) return false
+        if (smsCode != null) {
+            fillChips.addView(chip("💬 $smsCode") { enterCode(smsCode); refreshAfterFill() }.apply { contentDescription = "Code aus SMS einfügen" }, chipParams())
+        } else if (smsWaiting) {
+            fillChips.addView(chip("💬 Code aus SMS") { askForCode() }, chipParams())
+        }
         if (clipNow != null) {
             fillChips.addView(chip(pasteSugg(clipNow).label) {
                 settleVoice()

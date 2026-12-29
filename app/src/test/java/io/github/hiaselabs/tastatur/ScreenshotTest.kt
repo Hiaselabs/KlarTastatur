@@ -64,7 +64,7 @@ class ScreenshotTest {
         val h = KeyboardHarness()
         h.tap(KeyType.EMOJI)
         h.layout()
-        h.clickAll { it is android.widget.TextView && it.text.toString() == "🔍" }
+        h.clickAll { it.contentDescription == "Suchen" }
         h.type("katze")
         h.screenshot("20_emoji_suche_live")
     }

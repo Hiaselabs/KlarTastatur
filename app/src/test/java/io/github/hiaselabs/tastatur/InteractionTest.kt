@@ -206,8 +206,8 @@ class InteractionTest {
         h.type("hi ")
         h.tap(KeyType.EMOJI)
         h.layout()
-        // Lupe im Emoji-Bereich antippen: die Tastatur erscheint mit Suchzeile
-        assertTrue("Lupe nicht gefunden", h.clickAll { it is android.widget.TextView && it.text.toString() == "🔍" })
+        // Suchfeld im Emoji-Bereich antippen: die Tastatur erscheint mit Suchzeile
+        assertTrue("Suchfeld nicht gefunden", h.clickAll { it.contentDescription == "Suchen" })
         assertEquals("searchRow", h.visibleRow())
         h.type("pizza")
         h.layout()
@@ -228,6 +228,49 @@ class InteractionTest {
         media.tapFirstEmoji()
         h.settle()
         assertEquals("Hi 🍕🍕", h.text)
+    }
+
+    @Test fun searchKeysOnlyChangeTheSearchWord() {
+        val h = KeyboardHarness()
+        h.type("hallo du ")
+        val before = h.text
+        h.tap(KeyType.EMOJI)
+        h.layout()
+        h.clickAll { it.contentDescription == "Suchen" }
+        h.type("pizza rot")
+        fun query() = h.field<StringBuilder>("searchQuery").toString()
+        // Wort löschen und Cursor bewegen wirken im Suchfeld, nicht in der App
+        h.service.onDeleteWord()
+        assertEquals("pizza ", query())
+        h.service.onDeleteWord()
+        assertEquals("", query())
+        h.type("izza")
+        h.service.onCursorMove(-10)
+        h.type("p")
+        assertEquals("pizza", query())
+        h.backspace()
+        assertEquals("izza", query())
+        assertEquals(before, h.text)
+        // Dasselbe Feld neu gemeldet: die Suche bleibt offen
+        h.service.onStartInputView(h.service.currentInputEditorInfo, true)
+        assertEquals("searchRow", h.visibleRow())
+    }
+
+    @Test fun searchWordCanBeChangedAfterwards() {
+        val h = KeyboardHarness()
+        h.tap(KeyType.EMOJI)
+        h.layout()
+        h.clickAll { it.contentDescription == "Suchen" }
+        h.type("pizza")
+        h.tap(KeyType.ENTER)
+        h.layout()
+        // Im Ergebnis steht das Suchwort im Feld; antippen ändert es weiter, ✕ löscht es
+        h.clickAll { it.contentDescription == "Suchen" }
+        assertEquals("pizza", h.field<StringBuilder>("searchQuery").toString())
+        h.tap(KeyType.ENTER)
+        h.layout()
+        assertTrue(h.clickAll { it.contentDescription == "Suche löschen" })
+        assertEquals(null, org.robolectric.util.ReflectionHelpers.getField<String?>(h.field<MediaPanel>("mediaPanel"), "emojiQuery"))
     }
 
     @Test fun emojiSuggestionsFollowTheText() {

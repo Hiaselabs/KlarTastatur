@@ -30,6 +30,132 @@ class FeaturesTest {
 
     // ---------------------------------------------------------------- Emojis
 
+    @Test fun emojiSearchKnowsEverydayGermanWords() {
+        EmojiData.ensureLoaded(RuntimeEnvironment.getApplication())
+        fun first(q: String) = EmojiData.search(q).take(3).map { it.text }
+        val pilz = setOf("🍄", "🍄‍🟫")
+        for (q in listOf("Trüffel", "truffel", "trueffel", "Trüfel", "pilz", "Schwammerl")) {
+            assertTrue("$q: ${first(q)}", first(q).any { it in pilz })
+        }
+        assertTrue(first("semmel").toString(), "🥖" in first("semmel"))
+        assertTrue(first("brezn").toString(), "🥨" in first("brezn"))
+        assertTrue(first("rotes herz").toString(), "❤️" in first("rotes herz"))
+        assertTrue(first("lieblingspizza").toString(), "🍕" in first("lieblingspizza"))
+        assertTrue(first("oma").toString(), "👵" in first("oma"))
+        assertTrue(EmojiData.search("xyzqw").isEmpty())
+        // Jedes Emoji der Wortliste gibt es wirklich
+        val all = EmojiData.categories.flatMap { c -> c.emojis.flatMap { listOf(it.text) + it.alternates } }.toSet()
+        val unknown = java.io.File("src/main/assets/emoji_synonyme.tsv").readLines().filter { it.isNotBlank() }
+            .flatMap { it.substringBefore('\t').split(' ') }.filter { it !in all }
+        assertEquals(emptyList<String>(), unknown)
+    }
+
+    @Test fun openGifSourceIsParsed() {
+        val body = """{"query":{"pages":[
+            {"pageid":2,"index":2,"imageinfo":[{"size":400,"width":550,"height":720,"thumburl":"https://a/still.gif","url":"https://a/still.gif"}]},
+            {"pageid":3,"index":3,"imageinfo":[{"size":6361109,"width":1231,"height":551,"duration":5,"thumburl":"https://a/250.gif?utm=1",
+              "responsiveUrls":{"2":"https://a/500.gif?utm=1"},"url":"https://a/orig.gif?utm=1","descriptionurl":"https://a/seite"}]},
+            {"pageid":1,"index":1,"imageinfo":[{"size":481801,"width":420,"height":420,"duration":0.28,"thumburl":"https://b/250.gif","url":"https://b/orig.gif","descriptionurl":"https://b/seite"}]}
+        ]}}"""
+        val items = GifClient.parseCommons(body)
+        // Standbilder fallen raus, Reihenfolge wie bei der Suche, große Originale werden verkleinert
+        assertEquals(listOf("1", "3"), items.map { it.id })
+        assertEquals("https://b/orig.gif", items[0].fullUrl)
+        assertEquals("https://a/500.gif", items[1].fullUrl)
+        assertEquals("https://a/250.gif", items[1].previewUrl)
+        assertTrue(GifClient.parseCommons("""{"batchcomplete":true}""").isEmpty())
+    }
+
+    @Test fun klipyIsParsedAndAdsAreSkipped() {
+        val body = """{"result":true,"data":{"data":[{"type":"ad"},
+            {"id":80,"slug":"hello-hi","type":"gif","file":{
+              "hd":{"gif":{"url":"https://k/hd.gif","width":498,"height":498,"size":4001918}},
+              "sm":{"gif":{"url":"https://k/sm.gif","width":220,"height":220,"size":314884},"webp":{"url":"https://k/sm.webp","width":220,"height":220,"size":80118}}}}
+        ],"has_next":true}}"""
+        val item = GifClient.parseKlipy(body, "gifs").single()
+        assertEquals("https://k/sm.webp", item.previewUrl)
+        assertEquals("https://k/sm.gif", item.fullUrl)
+        assertEquals("https://klipy.com/gifs/hello-hi", item.pageUrl)
+    }
+
+    @Test fun gifSourceCanBeChosen() {
+        val prefs = Prefs(RuntimeEnvironment.getApplication())
+        val gifs = GifClient(prefs, "abc")
+        // Standard ist immer die offene Quelle, auch wenn KLIPY eingebaut ist
+        assertEquals(GifClient.Source.COMMONS, gifs.source)
+        gifs.choose(GifClient.Source.KLIPY)
+        assertEquals(GifClient.Source.KLIPY, gifs.source)
+        assertTrue(gifs.allowed)
+        // GIPHY ohne Schlüssel: solange die offene Quelle, und die muss eigens erlaubt sein
+        gifs.choose(GifClient.Source.GIPHY)
+        assertEquals(GifClient.Source.COMMONS, gifs.source)
+        assertFalse(gifs.allowed)
+        prefs.giphyKey = "test"
+        assertEquals(GifClient.Source.GIPHY, gifs.source)
+        // Ohne eingebauten Schlüssel steht KLIPY nicht zur Wahl
+        assertFalse(GifClient.Source.KLIPY in GifClient(prefs, "").choices)
+        assertTrue("Werbung" in GifClient.Source.KLIPY.privacy)
+    }
+
+    @Test fun smsCodeIsFoundInTheMessage() {
+        fun p(s: String) = SmsCodes.parse(s)
+        assertEquals("123456", p("Dein Bestätigungscode lautet 123456. Gib ihn niemandem weiter."))
+        assertEquals("123456", p("G-123456 is your Google verification code."))
+        assertEquals("428913", p("Ihr WhatsApp-Code: 428-913"))
+        assertEquals("998877", p("TAN 998877 für Ihre Überweisung über 1500,00 EUR an DE12 3456 am 24.12.2026"))
+        assertEquals("4711", p("2500 EUR werden abgebucht. Freigabe mit PIN: 4711"))
+        assertEquals("A1B2C3", p("Ihr Code: A1B2C3"))
+        assertEquals("556677", p("556677 ist dein Code. @example.com #556677"))
+        assertEquals(null, p("Bin um 18:30 Uhr da, bis gleich!"))
+    }
+
+    @Test fun codeFieldsAreRecognized() {
+        fun f(type: Int, hint: String?) = SmsCodes.isCodeField(android.view.inputmethod.EditorInfo().apply { inputType = type; hintText = hint })
+        val text = android.text.InputType.TYPE_CLASS_TEXT
+        val number = android.text.InputType.TYPE_CLASS_NUMBER
+        assertTrue(f(text, "Bestätigungscode"))
+        assertTrue(f(number, null))
+        assertTrue(f(text, "smsTAN"))
+        assertFalse(f(text, "Nachricht"))
+        assertFalse(f(text, "Gutscheincode"))
+        assertFalse(f(number, "PLZ"))
+    }
+
+    @Test fun approvedSmsCodeIsOfferedOnlyInCodeFields() {
+        SmsCodes.deliver("Dein Code ist 246810")
+        fun chips(h: KeyboardHarness) = h.field<android.widget.LinearLayout>("fillChips").let { r ->
+            (0 until r.childCount).mapNotNull { (r.getChildAt(it) as? android.widget.TextView)?.text?.toString() }
+        }
+        val chat = KeyboardHarness()
+        assertTrue(chips(chat).none { "246810" in it })
+        val h = KeyboardHarness(android.text.InputType.TYPE_CLASS_NUMBER)
+        assertTrue(chips(h).toString(), chips(h).any { "246810" in it })
+        assertTrue(h.clickAll { it.contentDescription == "Code aus SMS einfügen" })
+        assertEquals("246810", h.text)
+        // Danach ist er vergessen
+        assertEquals(null, SmsCodes.code)
+    }
+
+    @Test fun appHasNoSmsPermission() {
+        val app = RuntimeEnvironment.getApplication()
+        val wanted = app.packageManager.getPackageInfo(app.packageName, android.content.pm.PackageManager.GET_PERMISSIONS).requestedPermissions.orEmpty()
+        assertTrue(wanted.joinToString(), wanted.none { "SMS" in it })
+    }
+
+    @Test fun gifsNeedNoKey() {
+        val prefs = Prefs(RuntimeEnvironment.getApplication())
+        assertEquals(GifClient.Source.COMMONS, GifClient(prefs, "").source)
+        assertEquals(GifClient.Source.COMMONS, GifClient(prefs, "abc").source)
+        // Zustimmung gilt nur für die Quelle, der man zugestimmt hat
+        GifClient(prefs, "").allowed = true
+        assertTrue(GifClient(prefs, "").allowed)
+        prefs.gifSource = "KLIPY"
+        assertFalse(GifClient(prefs, "abc").allowed)
+        EmojiData.ensureLoaded(RuntimeEnvironment.getApplication())
+        assertEquals("cat", GifClient.english("Katze"))
+        assertEquals("rainbow", GifClient.english("Regenbogen"))
+    }
+
     @Test fun allEmojisAreImportedWithSearchAndVariants() {
         EmojiData.ensureLoaded(context)
         val total = EmojiData.categories.sumOf { it.emojis.size }

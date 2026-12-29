@@ -162,19 +162,19 @@ class PrivacyTest {
     }
 
     @Test fun typedSearchWordNeedsConsent() {
-        val h = KeyboardHarness { it.giphyKey = "test"; it.giphySearchAllowed = false }
+        val h = KeyboardHarness { it.gifSourceAllowed = "" }
         Net.gesperrt = true // im Test nie wirklich verbinden
         h.tap(KeyType.EMOJI)
         val panel = h.field<MediaPanel>("mediaPanel")
         Net.gesperrt = false
         panel.search(MediaPanel.Tab.GIF, "geheim")
         Net.gesperrt = true
-        assertFalse(h.prefs.giphySearchAllowed)
+        assertEquals("", h.prefs.gifSourceAllowed)
         assertEquals(null, ReflectionHelpers.getField<String?>(panel, "gifQuery"))
         val status = ReflectionHelpers.getField<TextView>(panel, "status")
-        assertTrue(status.text.contains("GIPHY"))
+        assertTrue(status.text.contains("Wikimedia"))
         status.performClick()
-        assertTrue(h.prefs.giphySearchAllowed)
+        assertEquals("COMMONS", h.prefs.gifSourceAllowed)
         assertEquals("geheim", ReflectionHelpers.getField<String?>(panel, "gifQuery"))
     }
 
