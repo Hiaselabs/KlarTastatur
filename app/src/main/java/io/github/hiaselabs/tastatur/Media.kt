@@ -139,36 +139,68 @@ class GifClient(private val prefs: Prefs, private val klipyKey: String = BuildCo
 
     /** Die Beschreibungen dort sind meist englisch: erst übersetzt suchen, dann mit dem deutschen Wort auffüllen. */
     private fun commons(query: String, page: Int): List<Item> {
-        val words = listOfNotNull(english(query), query.trim()).filter { it.isNotEmpty() }.distinct()
+        val words = listOfNotNull(english(query), query)
+            // Anführungszeichen und Doppelpunkte hätten in der Suche dort eine Sonderbedeutung
+            .map { it.replace(Regex("[^\\p{L}\\p{N} ]"), " ").trim() }
+            .filter { it.isNotEmpty() }.distinct()
         val out = LinkedHashMap<String, Item>()
-        // Erst die Sammlung „Animated GIF files“, dann alle GIFs (Standbilder sortiert parseCommons aus)
-        for (filter in listOf("filemime:gif incategory:\"Animated GIF files\"", "filemime:gif")) {
-            for (w in words) {
-                // Anführungszeichen und Doppelpunkte hätten in der Suche dort eine Sonderbedeutung
-                val clean = w.replace(Regex("[^\\p{L}\\p{N} ]"), " ").trim()
-                if (clean.isEmpty()) continue
-                val url = "https://commons.wikimedia.org/w/api.php?action=query&format=json&formatversion=2&generator=search" +
-                    "&gsrnamespace=6&gsrlimit=30&gsroffset=${(page - 1) * 30}&prop=imageinfo&iiprop=url%7Csize&iiurlwidth=250&gsrsearch=" +
-                    enc("$filter $clean")
-                for (i in parseCommons(commonsBody(url))) out.putIfAbsent(i.id, i)
-                if (out.size >= 12) return out.values.toList()
-            }
+        var busy = commonsSearch(words, page, out)
+        // Die Suche dort ist oft überlastet. Die festen Sammlungen („Animations of cats“) gehen trotzdem.
+        if (busy && page == 1) for (c in commonsCategories(words)) {
+            if (out.size >= 24) break
+            val url = "$COMMONS_API&generator=categorymembers&gcmtype=file&gcmlimit=50&gcmtitle=" + enc("Category:$c")
+            try { for (i in parseCommons(String(Net.get(url)))) out.putIfAbsent(i.id, i) } catch (_: java.io.IOException) { }
         }
+        for (wait in listOf(1200L, 2500L)) {
+            if (!busy || out.isNotEmpty()) break
+            Thread.sleep(wait)
+            busy = commonsSearch(words, page, out)
+        }
+        if (busy && out.isEmpty()) throw Busy()
         return out.values.toList()
     }
 
-    /** Die Suche dort ist manchmal kurz überlastet und meldet das statt eines Ergebnisses: dann noch einmal fragen. */
-    private fun commonsBody(url: String): String {
-        var last = ""
-        for (wait in listOf(0L, 700L, 1800L)) {
-            if (wait > 0) Thread.sleep(wait)
-            last = String(Net.get(url))
-            if (JSONObject(last).optJSONObject("error") == null) return last
+    /** Die Suche der Quelle ist gerade überlastet (nicht das Internet des Handys). */
+    class Busy : java.io.IOException("überlastet")
+
+    /** Erst die Sammlung „Animated GIF files“, dann alle GIFs. @return true, wenn die Suche dort überlastet war */
+    private fun commonsSearch(words: List<String>, page: Int, out: MutableMap<String, Item>): Boolean {
+        for (filter in listOf("filemime:gif incategory:\"Animated GIF files\"", "filemime:gif")) {
+            for (w in words) {
+                val body = String(Net.get("$COMMONS_API&generator=search&gsrnamespace=6&gsrlimit=30&gsroffset=${(page - 1) * 30}&gsrsearch=" +
+                    enc("$filter $w")))
+                if (JSONObject(body).optJSONObject("error") != null) return true
+                for (i in parseCommons(body)) out.putIfAbsent(i.id, i)
+                if (out.size >= 12) return false
+            }
         }
-        throw java.io.IOException("Wikimedia: " + JSONObject(last).getJSONObject("error").optString("code"))
+        return false
     }
 
     companion object {
+        private const val COMMONS_API = "https://commons.wikimedia.org/w/api.php?action=query&format=json&formatversion=2" +
+            "&prop=imageinfo&iiprop=url%7Csize&iiurlwidth=250"
+
+        /** Wikimedia hat keinen Jugendschutz-Filter wie KLIPY und GIPHY: solche Dateien am Namen erkennen und weglassen. */
+        private val NOT_SAFE = Regex(
+            "masturbat|ejaculat|orgasm|penis|vagina|vulva|clitor|genital|erection|scrot|foreskin|circumcis|nude|naked|nudity|nackt|" +
+                "breast|boob|nipple|topless|sexual|\\bsex|\\bcum|coitus|intercourse|fellatio|cunnilingus|porn|erotic|erotik|striptease|" +
+                "\\banal\\b|\\banus|semen|sperm|testic|pubic|auschwitz|execution|lynch|corpse|autopsy|surgery|suicide|beheading",
+            RegexOption.IGNORE_CASE)
+
+        /** Feste Sammlungen, die auch ohne die Suche abrufbar sind. */
+        fun commonsCategories(words: List<String>): List<String> {
+            val w = words.firstOrNull()?.lowercase() ?: return emptyList()
+            return when (w) {
+                "dance" -> listOf("Animations of ballet", "Animations of stick figures")
+                "laugh" -> listOf("Animations of facial expressions")
+                "bird" -> listOf("Animations of Aves")
+                "space" -> listOf("Animations of outer space", "Animations of the Moon")
+                "water" -> listOf("Animations of waterfalls", "Animations of water")
+                else -> listOf("Animations of ${w}s", "Animations of $w")
+            }
+        }
+
         private const val CACHE_MS = 10 * 60_000L
 
         /** Themen, zu denen es bei Wikimedia Commons bewegte Bilder gibt. */
@@ -211,6 +243,7 @@ class GifClient(private val prefs: Prefs, private val klipyKey: String = BuildCo
             for (i in 0 until pages.length()) {
                 val p = pages.getJSONObject(i)
                 val info = p.optJSONArray("imageinfo")?.optJSONObject(0) ?: continue
+                if (NOT_SAFE.containsMatchIn(p.optString("title").replace('_', ' '))) continue
                 // Ohne Dauer ist es ein Standbild; winzige Symbole taugen nicht zum Verschicken
                 if (info.optDouble("duration", 0.0) <= 0.0) continue
                 val w = info.optInt("width")
@@ -218,6 +251,8 @@ class GifClient(private val prefs: Prefs, private val klipyKey: String = BuildCo
                 if (w < 90 || h < 60) continue
                 val size = info.optLong("size")
                 val url = info.optString("url").substringBefore('?')
+                // In den Sammlungen liegen auch Videos
+                if (!url.endsWith(".gif", ignoreCase = true)) continue
                 val thumb = info.optString("thumburl").substringBefore('?').ifEmpty { url }
                 val large = info.optJSONObject("responsiveUrls")?.optString("2").orEmpty().substringBefore('?')
                 // Verkleinerte Fassungen nehmen, wenn das Original zu groß zum Verschicken ist

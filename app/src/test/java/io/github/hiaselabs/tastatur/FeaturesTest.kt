@@ -143,15 +143,23 @@ class FeaturesTest {
     }
 
     @Test fun livePruefung() {
-        val url = "https://commons.wikimedia.org/w/api.php?action=query&format=json&formatversion=2&generator=search&gsrnamespace=6&gsrlimit=40&prop=imageinfo&iiprop=url%7Csize&iiurlwidth=250&gsrsearch=filemime%3Agif+incategory%3A%22Animated+GIF+files%22+dance"
-        val raw = try { String(Net.get(url)) } catch (e: Exception) { "FEHLER $e" }
         val app = RuntimeEnvironment.getApplication()
         EmojiData.ensureLoaded(app)
         val g = GifClient(Prefs(app), "")
-        val counts = listOf("Tanzen", "Katze", "Hund", "Lachen", "Feuerwerk", "Feuer", "Herz", "Pferd", "Vogel", "Weltraum", "Wasser", "Stummfilm").map {
-            it + "=" + try { g.search("gifs", it).size.toString() } catch (e: Exception) { e.toString() }
+        val counts = (GifClient.COMMONS_TOPICS.keys + listOf("Mann", "Auto", "Blume")).map {
+            val t = System.currentTimeMillis()
+            it + "=" + (try { g.search("gifs", it).size.toString() } catch (e: Exception) { e.toString() }) + "/" + (System.currentTimeMillis() - t) + "ms"
         }
-        throw AssertionError("LIVE alt=" + raw.length + "/" + (try { GifClient.parseCommons(raw).size } catch (e: Exception) { -1 }) + " " + counts + " SEITE2=" + g.search("gifs", "Tanzen", 2).size + " ROH=" + raw.take(400))
+        throw AssertionError("LIVE " + counts)
+    }
+
+    @Test fun commonsLeavesOutUnsafeFilesAndVideos() {
+        fun page(id: Int, title: String, ext: String = "gif") = "{\"pageid\":$id,\"index\":$id,\"title\":\"File:$title.$ext\",\"imageinfo\":[{" +
+            "\"duration\":1.5,\"width\":300,\"height\":200,\"size\":1000,\"url\":\"https://x.org/$id.$ext\",\"thumburl\":\"https://x.org/t$id.gif\"}]}"
+        val body = "{\"query\":{\"pages\":[" + listOf(page(1, "Cat jumping"), page(2, "Nude_man walking"), page(3, "Cat film", "webm"),
+            page(4, "Male masturbation")).joinToString(",") + "]}}"
+        assertEquals(listOf("1"), GifClient.parseCommons(body).map { it.id })
+        assertEquals("Animations of cats", GifClient.commonsCategories(listOf("cat", "Katze")).first())
     }
 
     @Test fun autocorrectHasLevels() {

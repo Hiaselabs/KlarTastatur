@@ -356,9 +356,14 @@ class MediaPanel(
             val next = try { gifs.search(m.kind, m.query, m.page + 1) } catch (_: Exception) { null }
             main.post {
                 if (token != loadToken || more !== m) return@post
+                if (next == null) {
+                    // Gerade nicht erreichbar: beim Weiterblättern in ein paar Sekunden noch einmal
+                    main.postDelayed({ m.busy = false }, 4000)
+                    return@post
+                }
                 m.busy = false
                 val known = gifItems.mapTo(HashSet()) { it.id }
-                val fresh = next.orEmpty().filter { it.id !in known }
+                val fresh = next.filter { it.id !in known }
                 if (fresh.isEmpty()) { more = null; return@post }
                 m.page++
                 gifItems = gifItems + fresh
@@ -392,11 +397,12 @@ class MediaPanel(
             return
         }
         ImageLoader.run {
-            val result = try { gifs.search(kind, query) } catch (e: Exception) { null }
+            var busy = false
+            val result = try { gifs.search(kind, query) } catch (e: Exception) { busy = e is GifClient.Busy; null }
             main.post {
                 if (token != loadToken) return@post
                 if (result == null) {
-                    showStatus("Konnte nicht laden. Internet prüfen und hier tippen, um es noch einmal zu versuchen. Eine andere GIF-Quelle gibt es in den Einstellungen.")
+                    showStatus(if (busy) "Wikimedia ist gerade überlastet. Hier tippen, um es noch einmal zu versuchen." else "Konnte nicht laden. Internet prüfen und hier tippen, um es noch einmal zu versuchen. Eine andere GIF-Quelle gibt es in den Einstellungen.")
                     status.setOnClickListener { select(tab) }
                 } else {
                     gifItems = result
