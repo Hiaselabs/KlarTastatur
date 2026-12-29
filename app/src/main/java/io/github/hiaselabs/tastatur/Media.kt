@@ -78,7 +78,7 @@ class GifClient(private val prefs: Prefs, private val klipyKey: String = BuildCo
 
     private val results = HashMap<String, Pair<Long, List<Item>>>()
 
-    private fun cacheKey(kind: String, query: String?, page: Int = 1) = "${source.name}|$kind|$page|${query.orEmpty()}"
+    private fun cacheKey(kind: String, query: String?, page: Int = 1) = "${source.name}|${prefs.gifSafe}|$kind|$page|${query.orEmpty()}"
 
     /** Ergebnis schon im Speicher? (dann ohne Warten anzeigen) */
     @Synchronized
@@ -112,16 +112,16 @@ class GifClient(private val prefs: Prefs, private val klipyKey: String = BuildCo
 
     private fun klipy(kind: String, query: String?, page: Int): List<Item> {
         val base = "https://api.klipy.com/api/v1/${enc(klipyKey)}/$kind/"
-        val opts = "page=$page&per_page=48&locale=de_DE&content_filter=medium"
+        val opts = "page=$page&per_page=48&locale=de_DE&content_filter=${if (prefs.gifSafe) "medium" else "off"}"
         return parseKlipy(String(Net.get(if (query.isNullOrBlank()) "${base}trending?$opts" else "${base}search?$opts&q=${enc(query)}")), kind)
     }
 
     private fun giphy(kind: String, query: String?, page: Int): List<Item> {
         val key = enc(prefs.giphyKey)
         val url = if (query.isNullOrBlank()) {
-            "https://api.giphy.com/v1/$kind/trending?api_key=$key&limit=48&offset=${(page - 1) * 48}&rating=pg-13"
+            "https://api.giphy.com/v1/$kind/trending?api_key=$key&limit=48&offset=${(page - 1) * 48}&rating=${if (prefs.gifSafe) "pg-13" else "r"}"
         } else {
-            "https://api.giphy.com/v1/$kind/search?api_key=$key&limit=48&offset=${(page - 1) * 48}&rating=pg-13&lang=de&q=" + enc(query)
+            "https://api.giphy.com/v1/$kind/search?api_key=$key&limit=48&offset=${(page - 1) * 48}&rating=${if (prefs.gifSafe) "pg-13" else "r"}&lang=de&q=" + enc(query)
         }
         val data = JSONObject(String(Net.get(url))).getJSONArray("data")
         val out = ArrayList<Item>()
@@ -149,7 +149,7 @@ class GifClient(private val prefs: Prefs, private val klipyKey: String = BuildCo
         if (busy && page == 1) for (c in commonsCategories(words)) {
             if (out.size >= 24) break
             val url = "$COMMONS_API&generator=categorymembers&gcmtype=file&gcmlimit=50&gcmtitle=" + enc("Category:$c")
-            try { for (i in parseCommons(String(Net.get(url)))) out.putIfAbsent(i.id, i) } catch (_: java.io.IOException) { }
+            try { for (i in parseCommons(String(Net.get(url)), prefs.gifSafe)) out.putIfAbsent(i.id, i) } catch (_: java.io.IOException) { }
         }
         for (wait in listOf(1200L, 2500L)) {
             if (!busy || out.isNotEmpty()) break
@@ -170,7 +170,7 @@ class GifClient(private val prefs: Prefs, private val klipyKey: String = BuildCo
                 val body = String(Net.get("$COMMONS_API&generator=search&gsrnamespace=6&gsrlimit=30&gsroffset=${(page - 1) * 30}&gsrsearch=" +
                     enc("$filter $w")))
                 if (JSONObject(body).optJSONObject("error") != null) return true
-                for (i in parseCommons(body)) out.putIfAbsent(i.id, i)
+                for (i in parseCommons(body, prefs.gifSafe)) out.putIfAbsent(i.id, i)
                 if (out.size >= 12) return false
             }
         }
@@ -185,8 +185,11 @@ class GifClient(private val prefs: Prefs, private val klipyKey: String = BuildCo
         private val NOT_SAFE = Regex(
             "masturbat|ejaculat|orgasm|penis|vagina|vulva|clitor|genital|erection|scrot|foreskin|circumcis|nude|naked|nudity|nackt|" +
                 "breast|boob|nipple|topless|sexual|\\bsex|\\bcum|coitus|intercourse|fellatio|cunnilingus|porn|erotic|erotik|striptease|" +
-                "\\banal\\b|\\banus|semen|sperm|testic|pubic|auschwitz|execution|lynch|corpse|autopsy|surgery|suicide|beheading",
+                "\\banal\\b|\\banus|semen|sperm|testic|pubic",
             RegexOption.IGNORE_CASE)
+
+        /** Gräueltaten und Leichen haben in einer GIF-Auswahl nichts verloren, egal wie der Schalter steht. */
+        private val GRUESOME = Regex("auschwitz|execution|lynch|corpse|autopsy|surgery|suicide|beheading", RegexOption.IGNORE_CASE)
 
         /** Feste Sammlungen, die auch ohne die Suche abrufbar sind. */
         fun commonsCategories(words: List<String>): List<String> {
@@ -238,13 +241,14 @@ class GifClient(private val prefs: Prefs, private val klipyKey: String = BuildCo
             return out
         }
 
-        fun parseCommons(body: String): List<Item> {
+        fun parseCommons(body: String, safe: Boolean = true): List<Item> {
             val pages = JSONObject(body).optJSONObject("query")?.optJSONArray("pages") ?: return emptyList()
             val out = ArrayList<Pair<Int, Item>>()
             for (i in 0 until pages.length()) {
                 val p = pages.getJSONObject(i)
                 val info = p.optJSONArray("imageinfo")?.optJSONObject(0) ?: continue
-                if (NOT_SAFE.containsMatchIn(p.optString("title").replace('_', ' '))) continue
+                val title = p.optString("title").replace('_', ' ')
+                if (GRUESOME.containsMatchIn(title) || (safe && NOT_SAFE.containsMatchIn(title))) continue
                 // Ohne Dauer ist es ein Standbild; winzige Symbole taugen nicht zum Verschicken
                 if (info.optDouble("duration", 0.0) <= 0.0) continue
                 val w = info.optInt("width")

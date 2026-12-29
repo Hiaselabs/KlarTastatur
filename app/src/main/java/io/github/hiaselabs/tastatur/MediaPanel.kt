@@ -174,7 +174,8 @@ class MediaPanel(
         if (tab == Tab.EMOJI && emojiQuery == null) showAllEmojis(0)
     }
 
-    private fun columnCount(): Int {
+    /** Emojis je Zeile auf diesem Handy. */
+    fun columnCount(): Int {
         val w = if (width > 0) width else resources.displayMetrics.widthPixels
         return ((w - dp(8f)) / dp(42f)).coerceIn(5, 14)
     }
@@ -186,7 +187,7 @@ class MediaPanel(
         columns = columnCount()
         val rows = ArrayList<Row>()
         val starts = IntArray(EmojiData.categories.size + 1)
-        val recent = recentEmojis().take(columns * 2).map { EmojiData.Emoji(it, false, emptyList(), "") }
+        val recent = recentEmojis().take(columns * Prefs(context).recentEmojiRows).map { EmojiData.Emoji(it, false, emptyList(), "") }
         if (recent.isNotEmpty()) {
             rows += Row.Header("Zuletzt verwendet")
             recent.chunked(columns).forEach { rows += Row.Cells(it) }

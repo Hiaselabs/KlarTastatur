@@ -2407,7 +2407,7 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener, VoiceInput.
     private fun addRecentEmoji(e: String) {
         val sp = getSharedPreferences("emoji", MODE_PRIVATE)
         val old = sp.getString("recent", "")!!.split('\u0001').filter { it.isNotEmpty() && it != e }
-        sp.edit().putString("recent", (listOf(e) + old).take(32).joinToString("\u0001")).apply()
+        sp.edit().putString("recent", (listOf(e) + old).take(14 * MAX_RECENT_ROWS).joinToString("\u0001")).apply()
     }
 
     override fun commitEmoji(e: String) {

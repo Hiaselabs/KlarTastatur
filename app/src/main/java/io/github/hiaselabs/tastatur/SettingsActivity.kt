@@ -276,6 +276,7 @@ class SettingsActivity : Activity() {
             switch("Emoji ersetzt das Wort", prefs.emojiReplacesWord) { prefs.emojiReplacesWord = it }
             hint("An: „Geige“ wird zu 🎻. Aus: „Geige 🎻“. Bei Wendungen wie „Gute Nacht 😴“ bleibt der Text immer stehen.")
         }
+        dropdown("Zuletzt verwendete Emojis", listOf("Keine", "1 Zeile") + (2..MAX_RECENT_ROWS).map { "$it Zeilen" }, prefs.recentEmojiRows) { prefs.recentEmojiRows = it }
         label("Layout")
         val group = RadioGroup(this)
         val current = KeyLayout.of(prefs.layout)
@@ -422,6 +423,8 @@ class SettingsActivity : Activity() {
         // GIPHY gewählt, aber noch kein Schlüssel: Einrichtung zeigen, bis dahin läuft die andere Quelle weiter
         val picked = gifs.choices.firstOrNull { it.name == prefs.gifSource } ?: gifs.source
         switch("GIFs aus dem Netz laden", gifs.allowed) { gifs.allowed = it }
+        switch("Nicht jugendfreie GIFs ausblenden", prefs.gifSafe) { prefs.gifSafe = it }
+        hint("Gilt für alle GIF-Quellen. Bei Wikimedia erkennt die Tastatur solche GIFs nur am Dateinamen, einzelne können also durchrutschen.")
         label("GIF-Quelle")
         val sources = RadioGroup(this)
         for (g in gifs.choices) {
@@ -1081,6 +1084,41 @@ class SettingsActivity : Activity() {
             setPadding(0, dp(9f), 0, dp(5f))
             setOnCheckedChangeListener { _: CompoundButton, c: Boolean -> onChange(c) }
         })
+    }
+
+    /** Auswahlliste zum Aufklappen, rechts neben dem Text. */
+    private fun dropdown(title: String, options: List<String>, selected: Int, onChange: (Int) -> Unit) {
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dp(9f), 0, dp(5f))
+        }
+        row.addView(TextView(this).apply {
+            text = title
+            setTextColor(textColor)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
+        }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        val value = TextView(this).apply {
+            text = "${options[selected]}  ▾"
+            setTextColor(accent)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
+            setTypeface(null, Typeface.BOLD)
+            setPadding(dp(14f), dp(8f), dp(6f), dp(8f))
+        }
+        value.setOnClickListener {
+            android.widget.PopupMenu(this, value, Gravity.END).apply {
+                options.forEachIndexed { i, o -> menu.add(0, i, i, o) }
+                setOnMenuItemClickListener { item ->
+                    value.text = "${options[item.itemId]}  ▾"
+                    value.contentDescription = "$title: ${options[item.itemId]}, ändern"
+                    onChange(item.itemId)
+                    true
+                }
+            }.show()
+        }
+        value.contentDescription = "$title: ${options[selected]}, ändern"
+        row.addView(value)
+        card!!.addView(row)
     }
 
     /** Regler 0..100 in 5er-Schritten mit Anzeige des Werts. */

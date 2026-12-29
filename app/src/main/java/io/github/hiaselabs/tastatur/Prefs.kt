@@ -134,6 +134,16 @@ class Prefs(context: Context) {
         get() = sp.getString("gif_source_allowed", "") ?: ""
         set(v) = sp.edit().putString("gif_source_allowed", v).apply()
 
+    /** Nicht jugendfreie GIFs weglassen (bei allen Quellen). Standard: an. */
+    var gifSafe: Boolean
+        get() = sp.getBoolean("gif_safe", true)
+        set(v) = sp.edit().putBoolean("gif_safe", v).apply()
+
+    /** Wie viele Zeilen „Zuletzt verwendet“ über den Emojis stehen (0 = keine). */
+    var recentEmojiRows: Int
+        get() = sp.getInt("recent_emoji_rows", 3).coerceIn(0, MAX_RECENT_ROWS)
+        set(v) = sp.edit().putInt("recent_emoji_rows", v.coerceIn(0, MAX_RECENT_ROWS)).apply()
+
     /** Animierte Emojis von Google laden (erst nach Zustimmung). */
     var onlineAnimated: Boolean
         get() = sp.getBoolean(KEY_ONLINE_ANIMATED, false)
@@ -257,3 +267,6 @@ class Prefs(context: Context) {
         const val BOTTOM_MAX = 36
     }
 }
+
+/** Mehr Zeilen „Zuletzt verwendet“ gibt es nicht zur Auswahl. */
+const val MAX_RECENT_ROWS = 6

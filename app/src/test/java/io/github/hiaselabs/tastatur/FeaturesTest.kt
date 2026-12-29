@@ -148,7 +148,32 @@ class FeaturesTest {
         val body = "{\"query\":{\"pages\":[" + listOf(page(1, "Cat jumping"), page(2, "Nude_man walking"), page(3, "Cat film", "webm"),
             page(4, "Male masturbation")).joinToString(",") + "]}}"
         assertEquals(listOf("1"), GifClient.parseCommons(body).map { it.id })
+        // Schalter aus: solche GIFs sind da, Videos weiter nicht
+        assertEquals(listOf("1", "2", "4"), GifClient.parseCommons(body, safe = false).map { it.id })
+        assertTrue(Prefs(RuntimeEnvironment.getApplication()).gifSafe)
         assertEquals("Animations of cats", GifClient.commonsCategories(listOf("cat", "Katze")).first())
+    }
+
+    @Test fun recentEmojiRowsCanBeChosen() {
+        val app = RuntimeEnvironment.getApplication()
+        EmojiData.ensureLoaded(app)
+        val many = EmojiData.categories[0].emojis.take(84).joinToString("\u0001") { it.text }
+        app.getSharedPreferences("emoji", 0).edit().putString("recent", many).commit()
+        val h = KeyboardHarness()
+        h.tap(KeyType.EMOJI)
+        h.layout()
+        val panel = h.field<MediaPanel>("mediaPanel")
+        // Zeilen bis zur ersten festen Gruppe, ohne die Überschrift
+        fun rows(): Int {
+            panel.refreshRecents()
+            return org.robolectric.util.ReflectionHelpers.getField<IntArray>(panel, "sectionStart")[1]
+        }
+        assertEquals(3, h.prefs.recentEmojiRows)
+        assertEquals(1 + 3, rows())
+        h.prefs.recentEmojiRows = 5
+        assertEquals(1 + 5, rows())
+        h.prefs.recentEmojiRows = 0
+        assertEquals(0, rows())
     }
 
     @Test fun autocorrectHasLevels() {
