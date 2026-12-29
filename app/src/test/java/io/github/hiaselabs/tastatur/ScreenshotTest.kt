@@ -200,6 +200,9 @@ class ScreenshotTest {
         java.io.File("build/screenshots/$file.png").outputStream().use { bmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
     }
 
+    private fun tappable(v: android.view.View, text: String) = v is android.widget.TextView && v.text.toString() == text &&
+        v.visibility == android.view.View.VISIBLE && (v.parent as android.view.View).visibility == android.view.View.VISIBLE
+
     @Test fun boostWhileSpeaking() {
         val app = org.robolectric.RuntimeEnvironment.getApplication()
         // Internet da, Modelle „geladen“
@@ -219,11 +222,11 @@ class ScreenshotTest {
             assertEquals("voiceRow", h.visibleRow())
             assertTrue("Internet=${voice.isOnline()}", voice.canBoost())
             h.screenshot("30_diktat_online_aus")
-            assertTrue(h.clickAll { it is android.widget.TextView && it.isShown && it.text.toString() == "⚡ Online" })
-            assertTrue(voice.boost)
+            assertTrue("Knopf ⚡ Online", h.clickAll { tappable(it, "⚡ Online") })
+            assertTrue("vorgemerkt", voice.boost)
             h.screenshot("31_diktat_online_an")
             // Noch einmal: wieder nur auf dem Handy
-            assertTrue(h.clickAll { it is android.widget.TextView && it.isShown && it.text.toString() == "⚡ An" })
+            assertTrue("Knopf ⚡ An", h.clickAll { tappable(it, "⚡ An") })
             assertFalse(voice.boost)
         } finally {
             org.robolectric.util.ReflectionHelpers.setField(voice, "recording", false)
