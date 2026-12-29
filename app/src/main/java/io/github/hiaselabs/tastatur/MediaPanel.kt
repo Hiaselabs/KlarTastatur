@@ -116,7 +116,7 @@ class MediaPanel(
             loadToken++
             ownItems = emptyList(); gifItems = emptyList(); glyphItems = emptyList()
             mediaAdapter.notifyDataSetChanged()
-            askConsent("Dein Suchwort „$q“ geht an ${gifs.source.title}. Sonst wird nichts übertragen, was du tippst. Tippe hier, um die GIF-Suche zu erlauben.") {
+            askConsent("Hier tippen, um nach „$q“ zu suchen und die GIF-Suche zu erlauben.\n${gifs.source.privacy}") {
                 gifs.allowed = true
                 search(t, query)
             }
@@ -262,7 +262,7 @@ class MediaPanel(
             // Vor der Zustimmung geht nichts ins Netz: eingebaute animierte Emojis zeigen
             addChip("✨ Animierte Emojis", true) {}
             showAnimated(null)
-            askConsent("🌐 GIFs aus dem Netz einschalten (hier tippen)\nKein Konto nötig. An ${gifs.source.title} gehen nur dein Suchwort und wie bei jeder Webseite deine IP-Adresse.") {
+            askConsent("🌐 GIFs aus dem Netz einschalten (hier tippen)\n${gifs.source.privacy}") {
                 gifs.allowed = true
                 select(Tab.GIF)
             }
@@ -331,7 +331,7 @@ class MediaPanel(
             }
             StickerSource.ONLINE -> if (gifs.allowed) loadOnline("stickers", stickerQuery) else {
                 showAnimated(null)
-                askConsent("🌐 Sticker aus dem Netz einschalten (hier tippen)\nAn ${gifs.source.title} gehen nur dein Suchwort und wie bei jeder Webseite deine IP-Adresse.") {
+                askConsent("🌐 Sticker aus dem Netz einschalten (hier tippen)\n${gifs.source.privacy}") {
                     gifs.allowed = true
                     select(Tab.STICKER)
                 }

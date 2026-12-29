@@ -55,6 +55,14 @@
             </intent-filter>
         </activity>
 
+        <activity
+            android:name=".SmsCodeActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:noHistory="false"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+
         <service
             android:name=".KlarSpellChecker"
             android:exported="true"

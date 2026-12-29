@@ -397,18 +397,18 @@ class SettingsActivity : Activity() {
             sources.addView(RadioButton(this).apply {
                 id = View.generateViewId()
                 text = when (g) {
-                    GifClient.Source.KLIPY -> "KLIPY: Filme, Memes, Trends (ohne Konto)"
+                    GifClient.Source.KLIPY -> "KLIPY: Filme, Memes, Trends (ohne Konto, mit Werbenutzung)"
                     GifClient.Source.GIPHY -> "GIPHY: Filme, Memes, Trends (eigener Schlüssel nötig)"
-                    GifClient.Source.COMMONS -> "Wikimedia Commons: frei lizenziert, kleinere Auswahl (ohne Konto)"
+                    GifClient.Source.COMMONS -> "Wikimedia Commons: offen, ohne Werbung, kleinere Auswahl"
                 }
                 setTextColor(textColor)
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
                 isChecked = g == picked
-                setOnClickListener { gifs.choose(g); giphyOk = null; build(); if (g == GifClient.Source.GIPHY) checkGiphy() }
+                setOnClickListener { askSource(gifs, g) }
             })
         }
         card!!.addView(sources)
-        hint("An die gewählte Quelle gehen nur dein Suchwort und wie bei jeder Webseite deine IP-Adresse.")
+        hint(picked.privacy)
         if (picked == GifClient.Source.GIPHY) {
             if (prefs.giphyKey.isBlank()) {
                 status("Es fehlt noch dein GIPHY-Schlüssel. Bis dahin kommen GIFs von ${gifs.source.title}.", bad)
@@ -496,10 +496,14 @@ class SettingsActivity : Activity() {
             "• Groq: nur deine Sprachaufnahme, ohne gelernte Wörter (nur wenn eingeschaltet oder einzeln über ⚡ Online)\n" +
             "• ${GifClient(prefs).source.title}: deine GIF-Suche (nur wenn eingeschaltet)\n" +
             "• Animierte Emojis: welches Emoji du auswählst (Google)\n" +
+            "• Codes aus SMS: Die Google-Play-Dienste auf dem Handy zeigen die SMS. Die App liest sie erst nach deiner Zustimmung und sendet nichts davon\n" +
             "• Spracherkennung des Handys: je nach Handy die Aufnahme (Google)\n" +
             "• Modell laden: einmaliger Download\n" +
             "• Update-Prüfung: beim Öffnen dieser Seite eine Anfrage an GitHub, ohne Daten aus der App")
         hint("Was du tippst, wird nie gesendet. Gelernte Wörter, Zwischenablage, „Meine Daten“ und Schlüssel liegen nur im privaten Speicher der App und sind von Backups ausgeschlossen. In Passwort-Feldern und Inkognito-Fenstern wird nichts gelernt.")
+        switch("Codes aus SMS anbieten", prefs.smsCodes) { prefs.smsCodes = it }
+        hint("Kommt eine SMS mit Bestätigungscode, erscheint in passenden Feldern „Code aus SMS“. Die App hat keinen Zugriff auf deine SMS: Android zeigt dir die eine Nachricht, und erst wenn du zustimmst, wird der Code eingetragen.")
+        button("Datenschutzerklärung") { open("https://github.com/Hiaselabs/KlarTastatur/blob/main/DATENSCHUTZ.md") }
         switch("Aus meinem Schreiben lernen", prefs.learnFromTyping) { prefs.learnFromTyping = it }
         switch("Zwischenablage-Verlauf (1 Stunde)", prefs.clipboardHistory) { on ->
             prefs.clipboardHistory = on
@@ -633,6 +637,28 @@ class SettingsActivity : Activity() {
                 build()
             }
         }.start()
+    }
+
+    /** Vor einer Quelle mit Werbenutzung oder Konto erst sagen, was sie bekommt. */
+    private fun askSource(gifs: GifClient, g: GifClient.Source) {
+        fun take() {
+            gifs.choose(g)
+            giphyOk = null
+            build()
+            if (g == GifClient.Source.GIPHY) checkGiphy()
+        }
+        if (g == GifClient.Source.COMMONS) { take(); return }
+        android.app.AlertDialog.Builder(this)
+            .setTitle("${g.title} verwenden?")
+            .setMessage(g.privacy + "\n\nWas du sonst tippst, wird nicht gesendet. Du kannst jederzeit zu Wikimedia Commons zurück.")
+            .setPositiveButton("Einschalten") { _, _ -> take() }
+            .setNegativeButton("Abbrechen") { _, _ -> build() }
+            .setNeutralButton("Datenschutz lesen") { _, _ ->
+                build()
+                open(if (g == GifClient.Source.KLIPY) "https://klipy.com/support/privacy-policy" else "https://giphy.com/privacy")
+            }
+            .setOnCancelListener { build() }
+            .show()
     }
 
     /** Prüft im Hintergrund, ob GIPHY den eigenen Schlüssel annimmt. */

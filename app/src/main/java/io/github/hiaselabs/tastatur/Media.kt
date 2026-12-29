@@ -29,19 +29,24 @@ import java.util.concurrent.Executors
 
 /**
  * GIFs aus dem Netz – ohne dass man sich irgendwo anmelden muss:
- *  - KLIPY (Filme, Memes, Reaktionen), wenn beim Bauen der App ein Schlüssel eingebaut wurde
- *  - sonst Wikimedia Commons: offen, frei lizenziert, ganz ohne Schlüssel, dafür kleinere Auswahl
- *  - GIPHY als Wahlmöglichkeit in den Einstellungen, mit eigenem kostenlosem Schlüssel
+ *  - Standard ist Wikimedia Commons: offen, frei lizenziert, ohne Schlüssel, dafür kleinere Auswahl
+ *  - KLIPY (Filme, Memes, Reaktionen) zum Einschalten, wenn beim Bauen der App ein Schlüssel eingebaut wurde
+ *  - GIPHY zum Einschalten mit eigenem kostenlosem Schlüssel
  */
 class GifClient(private val prefs: Prefs, private val klipyKey: String = BuildConfig.KLIPY_KEY) {
 
     class Item(val id: String, val previewUrl: String, val fullUrl: String, val pageUrl: String, val ratio: Float)
 
-    enum class Source(val title: String, val credit: String, val placeholder: String) {
+    enum class Source(val title: String, val credit: String, val placeholder: String, val privacy: String) {
         // „Search KLIPY“ im Suchfeld ist eine Vorgabe von KLIPY
-        KLIPY("KLIPY", "Powered by KLIPY", "Search KLIPY"),
-        GIPHY("GIPHY", "Powered by GIPHY", "GIFs suchen"),
-        COMMONS("Wikimedia Commons", "Wikimedia Commons · freie Lizenzen", "GIFs suchen"),
+        KLIPY("KLIPY", "Powered by KLIPY", "Search KLIPY",
+            "KLIPY (Kikliko Inc., USA) bekommt dein Suchwort, deine IP-Adresse und welche GIFs du ansiehst. Laut seiner " +
+                "Datenschutzerklärung darf KLIPY das auch nutzen, um passende Werbung auszuwählen."),
+        GIPHY("GIPHY", "Powered by GIPHY", "GIFs suchen",
+            "GIPHY (USA, gehört zu Shutterstock) bekommt dein Suchwort, deine IP-Adresse und deinen eigenen Schlüssel, der zu " +
+                "deinem GIPHY-Konto gehört. Es gilt die Datenschutzerklärung von GIPHY."),
+        COMMONS("Wikimedia Commons", "Wikimedia Commons · freie Lizenzen", "GIFs suchen",
+            "Wikimedia (gemeinnützig, USA) bekommt nur dein Suchwort und wie jede Webseite deine IP-Adresse. Kein Konto, keine Werbung."),
     }
 
     /** Geht diese Quelle gerade? KLIPY braucht den eingebauten, GIPHY den eigenen Schlüssel. */
@@ -54,18 +59,13 @@ class GifClient(private val prefs: Prefs, private val klipyKey: String = BuildCo
     /** Quellen, die in den Einstellungen zur Wahl stehen. */
     val choices: List<Source> get() = Source.entries.filter { it != Source.KLIPY || usable(it) }
 
-    /** Die gewählte Quelle; fehlt ihr noch der Schlüssel, solange die beste verfügbare. */
-    val source: Source get() = Source.entries.firstOrNull { it.name == prefs.gifSource && usable(it) } ?: when {
-        klipyKey.isNotBlank() -> Source.KLIPY
-        prefs.giphyKey.isNotBlank() -> Source.GIPHY
-        else -> Source.COMMONS
-    }
+    /** Die gewählte Quelle. Ohne eigene Wahl oder ohne Schlüssel immer die offene. */
+    val source: Source get() = Source.entries.firstOrNull { it.name == prefs.gifSource && usable(it) } ?: Source.COMMONS
 
-    /** Quelle wechseln. Waren GIFs aus dem Netz schon erlaubt, gilt das auch für die neu gewählte. */
+    /** Quelle wechseln. In den Einstellungen steht davor der Datenschutzhinweis, das zählt als Zustimmung. */
     fun choose(s: Source) {
-        val on = allowed
         prefs.gifSource = s.name
-        if (on) allowed = true
+        if (usable(s)) allowed = true
     }
 
     val hasTrending get() = source != Source.COMMONS

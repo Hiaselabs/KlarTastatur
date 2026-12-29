@@ -127,6 +127,12 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener, VoiceInput.
     private lateinit var fillScroll: HorizontalScrollView
     private var fillKey: String? = null
     private var clipPanel: View? = null
+    private var smsCodes: SmsCodes? = null
+    /** In dieses Feld kann ein Bestätigungscode gehören. */
+    private var codeField = false
+    /** App, in der „Code aus SMS“ angetippt wurde, und bis wann dort von selbst eingetragen wird. */
+    private var codeTarget: String? = null
+    private var codeTargetUntil = 0L
     private var clipAdapter: ClipAdapter? = null
     private var editPanel: View? = null
     private var selectCell: TextView? = null
@@ -230,6 +236,7 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener, VoiceInput.
     }
 
     override fun onDestroy() {
+        smsCodes?.stop()
         clip.stop()
         voice.cancel()
         engine.save()
@@ -384,7 +391,38 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener, VoiceInput.
         clip.capture()
         showPanel(Panel.KEYBOARD)
         updateAutoShift()
+        watchForCode(info)
         refreshSuggestions()
+    }
+
+    /** Bei Anmeldefeldern auf eine SMS mit Code achten. Angezeigt wird sie nur, wo ein Code hingehört. */
+    private fun watchForCode(info: EditorInfo) {
+        codeField = prefs.smsCodes && SmsCodes.isCodeField(info)
+        if (!prefs.smsCodes) { SmsCodes.forget(); return }
+        if (codeField || field == FieldKind.PASSWORD || fieldDataKind == PersonalData.Kind.PHONE || fieldDataKind == PersonalData.Kind.EMAIL) {
+            (smsCodes ?: SmsCodes(this) { fillKey = null; if (isInputViewShown) refreshSuggestions() }.also { smsCodes = it }).listen()
+        }
+        // Gerade zugestimmt und zurück in derselben App: ins leere Codefeld gleich eintragen
+        val code = SmsCodes.code
+        if (codeField && code != null && info.packageName == codeTarget && SystemClock.elapsedRealtime() < codeTargetUntil) {
+            val ic = currentInputConnection
+            val empty = ic != null && ic.getTextBeforeCursor(1, 0).isNullOrEmpty() && ic.getTextAfterCursor(1, 0).isNullOrEmpty()
+            if (empty) enterCode(code)
+        }
+    }
+
+    private fun enterCode(code: String) {
+        lastEditTime = SystemClock.uptimeMillis()
+        currentInputConnection?.commitText(code, 1)
+        SmsCodes.forget()
+        codeTarget = null
+        fillKey = null
+    }
+
+    private fun askForCode() {
+        codeTarget = currentInputEditorInfo?.packageName
+        codeTargetUntil = SystemClock.elapsedRealtime() + 90_000
+        startActivity(Intent(this, SmsCodeActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION))
     }
 
     override fun onFinishInputView(finishingInput: Boolean) {
@@ -2677,9 +2715,12 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener, VoiceInput.
         if (!::fillChips.isInitialized) return false
         val m = manager?.takeIf { searchTarget == null }
         // Im E-Mail-Feld nur, solange es leer ist oder ohnehin etwas in der Zeile steht
-        val active = inlineViews.isNotEmpty() || personalShown.isNotEmpty() || (m != null && (managerFull || fieldEmpty))
+        val smsCode = if (codeField && searchTarget == null) SmsCodes.code else null
+        val smsWaiting = codeField && searchTarget == null && smsCode == null && SmsCodes.waiting()
+        val active = smsCode != null || smsWaiting || inlineViews.isNotEmpty() || personalShown.isNotEmpty() || (m != null && (managerFull || fieldEmpty))
         val clipNow = if (active) recentClip() else null
         val key = buildString {
+            append(smsCode).append(smsWaiting).append('|')
             append(clipNow?.time).append('|').append(m?.pkg).append(managerFull).append('|')
             for (v in inlineViews) append(System.identityHashCode(v)).append(',')
             append('|')
@@ -2689,6 +2730,11 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener, VoiceInput.
         fillKey = key
         fillChips.removeAllViews()
         if (!active) return false
+        if (smsCode != null) {
+            fillChips.addView(chip("💬 $smsCode") { enterCode(smsCode); refreshAfterFill() }.apply { contentDescription = "Code aus SMS einfügen" }, chipParams())
+        } else if (smsWaiting) {
+            fillChips.addView(chip("💬 Code aus SMS") { askForCode() }, chipParams())
+        }
         if (clipNow != null) {
             fillChips.addView(chip(pasteSugg(clipNow).label) {
                 settleVoice()

@@ -119,7 +119,12 @@ class Prefs(context: Context) {
         get() = sp.getBoolean(KEY_CLIP_HISTORY, true)
         set(v) = sp.edit().putBoolean(KEY_CLIP_HISTORY, v).apply()
 
-    /** Gewünschte GIF-Quelle: "KLIPY", "COMMONS", "GIPHY" oder leer (beste verfügbare). */
+    /** Bestätigungscodes aus SMS in der Leiste anbieten (gelesen wird erst nach Zustimmung). */
+    var smsCodes: Boolean
+        get() = sp.getBoolean("sms_codes", true)
+        set(v) = sp.edit().putBoolean("sms_codes", v).apply()
+
+    /** Gewünschte GIF-Quelle: "KLIPY", "GIPHY" oder sonst die offene Quelle Wikimedia Commons. */
     var gifSource: String
         get() = sp.getString("gif_source", "") ?: ""
         set(v) = sp.edit().putString("gif_source", v).apply()

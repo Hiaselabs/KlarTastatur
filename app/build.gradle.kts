@@ -68,6 +68,8 @@ android {
 dependencies {
     // Aussehen der Autofill-Vorschläge in der Leiste (Passwörter, Adressen, Karten – ab Android 11)
     implementation("androidx.autofill:autofill:1.1.0")
+    // Codes aus SMS mit Zustimmungsfenster von Android, ohne SMS-Berechtigung
+    implementation("com.google.android.gms:play-services-auth-api-phone:18.2.0")
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.robolectric:robolectric:4.14.1")
 }

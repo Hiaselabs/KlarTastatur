@@ -81,28 +81,75 @@ class FeaturesTest {
     @Test fun gifSourceCanBeChosen() {
         val prefs = Prefs(RuntimeEnvironment.getApplication())
         val gifs = GifClient(prefs, "abc")
-        assertEquals(GifClient.Source.KLIPY, gifs.source)
-        gifs.allowed = true
-        gifs.choose(GifClient.Source.COMMONS)
+        // Standard ist immer die offene Quelle, auch wenn KLIPY eingebaut ist
         assertEquals(GifClient.Source.COMMONS, gifs.source)
-        assertTrue(gifs.allowed)
-        // GIPHY ohne Schlüssel: solange läuft die beste andere Quelle, die aber eigens erlaubt sein muss
-        gifs.choose(GifClient.Source.GIPHY)
+        gifs.choose(GifClient.Source.KLIPY)
         assertEquals(GifClient.Source.KLIPY, gifs.source)
+        assertTrue(gifs.allowed)
+        // GIPHY ohne Schlüssel: solange die offene Quelle, und die muss eigens erlaubt sein
+        gifs.choose(GifClient.Source.GIPHY)
+        assertEquals(GifClient.Source.COMMONS, gifs.source)
+        assertFalse(gifs.allowed)
         prefs.giphyKey = "test"
         assertEquals(GifClient.Source.GIPHY, gifs.source)
         // Ohne eingebauten Schlüssel steht KLIPY nicht zur Wahl
         assertFalse(GifClient.Source.KLIPY in GifClient(prefs, "").choices)
-        assertTrue(GifClient.Source.GIPHY in GifClient(prefs, "").choices)
+        assertTrue("Werbung" in GifClient.Source.KLIPY.privacy)
+    }
+
+    @Test fun smsCodeIsFoundInTheMessage() {
+        fun p(s: String) = SmsCodes.parse(s)
+        assertEquals("123456", p("Dein Bestätigungscode lautet 123456. Gib ihn niemandem weiter."))
+        assertEquals("123456", p("G-123456 is your Google verification code."))
+        assertEquals("428913", p("Ihr WhatsApp-Code: 428-913"))
+        assertEquals("998877", p("TAN 998877 für Ihre Überweisung über 1500,00 EUR an DE12 3456 am 24.12.2026"))
+        assertEquals("4711", p("2500 EUR werden abgebucht. Freigabe mit PIN: 4711"))
+        assertEquals("A1B2C3", p("Ihr Code: A1B2C3"))
+        assertEquals("556677", p("556677 ist dein Code. @example.com #556677"))
+        assertEquals(null, p("Bin um 18:30 Uhr da, bis gleich!"))
+    }
+
+    @Test fun codeFieldsAreRecognized() {
+        fun f(type: Int, hint: String?) = SmsCodes.isCodeField(android.view.inputmethod.EditorInfo().apply { inputType = type; hintText = hint })
+        val text = android.text.InputType.TYPE_CLASS_TEXT
+        val number = android.text.InputType.TYPE_CLASS_NUMBER
+        assertTrue(f(text, "Bestätigungscode"))
+        assertTrue(f(number, null))
+        assertTrue(f(text, "smsTAN"))
+        assertFalse(f(text, "Nachricht"))
+        assertFalse(f(text, "Gutscheincode"))
+        assertFalse(f(number, "PLZ"))
+    }
+
+    @Test fun approvedSmsCodeIsOfferedOnlyInCodeFields() {
+        SmsCodes.deliver("Dein Code ist 246810")
+        fun chips(h: KeyboardHarness) = h.field<android.widget.LinearLayout>("fillChips").let { r ->
+            (0 until r.childCount).mapNotNull { (r.getChildAt(it) as? android.widget.TextView)?.text?.toString() }
+        }
+        val chat = KeyboardHarness()
+        assertTrue(chips(chat).none { "246810" in it })
+        val h = KeyboardHarness(android.text.InputType.TYPE_CLASS_NUMBER)
+        assertTrue(chips(h).toString(), chips(h).any { "246810" in it })
+        assertTrue(h.clickAll { it.contentDescription == "Code aus SMS einfügen" })
+        assertEquals("246810", h.text)
+        // Danach ist er vergessen
+        assertEquals(null, SmsCodes.code)
+    }
+
+    @Test fun appHasNoSmsPermission() {
+        val app = RuntimeEnvironment.getApplication()
+        val wanted = app.packageManager.getPackageInfo(app.packageName, android.content.pm.PackageManager.GET_PERMISSIONS).requestedPermissions.orEmpty()
+        assertTrue(wanted.joinToString(), wanted.none { "SMS" in it })
     }
 
     @Test fun gifsNeedNoKey() {
         val prefs = Prefs(RuntimeEnvironment.getApplication())
         assertEquals(GifClient.Source.COMMONS, GifClient(prefs, "").source)
-        assertEquals(GifClient.Source.KLIPY, GifClient(prefs, "abc").source)
+        assertEquals(GifClient.Source.COMMONS, GifClient(prefs, "abc").source)
         // Zustimmung gilt nur für die Quelle, der man zugestimmt hat
         GifClient(prefs, "").allowed = true
         assertTrue(GifClient(prefs, "").allowed)
+        prefs.gifSource = "KLIPY"
         assertFalse(GifClient(prefs, "abc").allowed)
         EmojiData.ensureLoaded(RuntimeEnvironment.getApplication())
         assertEquals("cat", GifClient.english("Katze"))
