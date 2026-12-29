@@ -102,7 +102,7 @@ class SmsCodes(private val context: Context, private val changed: () -> Unit) {
 
         private val WORDS = Regex("code|\\btan\\b|\\w*tan\\b|\\bpin\\b|\\botp\\b|passwor[td]|kennwort|bestätig|verif|freigabe", RegexOption.IGNORE_CASE)
         private val DIGITS = Regex("(?<![\\p{L}\\d+.,*])(?:[A-Z]{1,3}-)?(\\d{3}[- ]\\d{3}|\\d{4,10})(?![\\p{L}\\d]|[.,:/]\\d|\\s?(?:€|EUR|Uhr|Min))")
-        private val MIXED = Regex("(?:code|tan|pin|otp)\\s*(?:ist|lautet|is)?\\s*:?\\s*(?=[A-Z]*\\d)([A-Z0-9]{4,10})\\b")
+        private val MIXED = Regex("(?i:code|tan|pin|otp)\\s*(?:ist|lautet|is)?\\s*:?\\s*(?=[A-Z]*\\d)([A-Z0-9]{4,10})\\b")
 
         /** Den Code in der Nachricht finden: die Zahl, die am nächsten bei „Code“, „TAN“ usw. steht. */
         fun parse(message: String): String? {
