@@ -1311,7 +1311,7 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener, VoiceInput.
         voiceUi = true
         updateBar()
         voiceStatus.text = when {
-            engineName != "Whisper" -> "Ich höre zu …"
+            engineName != "Whisper" || voice.canBoost() -> "Ich höre zu …"
             voice.engine() == VoiceInput.Engine.OFFLINE -> "Ich höre zu (offline) … ■ oder kurz still sein"
             else -> "Ich höre zu … ■ oder kurz still sein"
         }
@@ -1336,7 +1336,7 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener, VoiceInput.
         if (voice.isActive) {
             // Beim Sprechen: nur vormerken, gesendet wird erst nach der Aufnahme
             voice.boost = !voice.boost
-            voiceStatus.text = if (voice.boost) "Ich höre zu … geht danach an Groq" else "Ich höre zu (offline) … ■ oder kurz still sein"
+            voiceStatus.text = if (voice.boost) "Geht danach an Groq" else "Ich höre zu …"
         } else if (voice.boostNow()) {
             voice.boost = true
             processStart = SystemClock.uptimeMillis()
