@@ -1,5 +1,8 @@
 package io.github.hiaselabs.tastatur
 
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -195,6 +198,42 @@ class ScreenshotTest {
         view.draw(c)
         java.io.File("build/screenshots").mkdirs()
         java.io.File("build/screenshots/$file.png").outputStream().use { bmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
+    }
+
+    @Test fun boostWhileSpeaking() {
+        val app = org.robolectric.RuntimeEnvironment.getApplication()
+        // Internet da, Modelle „geladen“
+        val cm = app.getSystemService(android.content.Context.CONNECTIVITY_SERVICE) as android.net.ConnectivityManager
+        val caps = org.robolectric.shadows.ShadowNetworkCapabilities.newInstance()
+        org.robolectric.Shadows.shadowOf(caps).addCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET)
+        org.robolectric.Shadows.shadowOf(caps).addCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+        org.robolectric.Shadows.shadowOf(cm).setNetworkCapabilities(cm.activeNetwork, caps)
+        val h = KeyboardHarness { it.voiceAccelButton = true; it.groqKey = "gsk_test"; it.useGroq = false }
+        val voice: VoiceInput = h.field("voice")
+        for (m in OfflineWhisper.Model.entries) java.io.RandomAccessFile(voice.offline.file(m), "rw").use { it.setLength(m.bytes) }
+        org.robolectric.util.ReflectionHelpers.setField(WhisperNative, "loaded", true)
+        try {
+            assertEquals(VoiceInput.Engine.OFFLINE, voice.engine())
+            org.robolectric.util.ReflectionHelpers.setField(voice, "recording", true)
+            h.service.onListening("Whisper"); h.settle()
+            assertTrue(h.visibleRow(), h.visibleRow().contains("⚡ Online"))
+            h.screenshot("30_diktat_online_aus")
+            assertTrue(h.clickAll { it is android.widget.TextView && it.isShown && it.text.toString() == "⚡ Online" })
+            assertTrue(voice.boost)
+            h.screenshot("31_diktat_online_an")
+            // Noch einmal: wieder nur auf dem Handy
+            assertTrue(h.clickAll { it is android.widget.TextView && it.isShown && it.text.toString() == "⚡ An" })
+            assertFalse(voice.boost)
+        } finally {
+            org.robolectric.util.ReflectionHelpers.setField(voice, "recording", false)
+            org.robolectric.util.ReflectionHelpers.setField(WhisperNative, "loaded", null)
+            for (m in OfflineWhisper.Model.entries) voice.offline.file(m).delete()
+        }
+    }
+
+    @Test fun autocorrectSettings() {
+        Prefs(org.robolectric.RuntimeEnvironment.getApplication()).autocorrectLevel = 2
+        settingsCrop("Autokorrektur", "32_autokorrektur", 1500, 60)
     }
 
     @Test fun settingsHeader() {

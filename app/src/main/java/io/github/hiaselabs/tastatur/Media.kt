@@ -206,14 +206,15 @@ class GifClient(private val prefs: Prefs, private val klipyKey: String = BuildCo
         /** Themen, zu denen es bei Wikimedia Commons bewegte Bilder gibt. */
         val COMMONS_TOPICS = linkedMapOf(
             "Tanzen" to "dance", "Katze" to "cat", "Hund" to "dog", "Lachen" to "laugh", "Feuerwerk" to "fireworks",
-            "Feuer" to "fire", "Herz" to "heart", "Pferd" to "horse", "Vogel" to "bird", "Weltraum" to "space",
-            "Wasser" to "water", "Stummfilm" to "silent film",
+            "Feuer" to "fire", "Blumen" to "flower", "Pferd" to "horse", "Vogel" to "bird", "Weltraum" to "space",
+            "Wasser" to "water", "Blitz" to "lightning",
         )
 
         /** Deutsches Suchwort übersetzen – mit den Themen oben und den Emoji-Namen, alles auf dem Handy. */
         fun english(query: String): String? {
             val q = query.trim().lowercase()
             COMMONS_TOPICS.entries.firstOrNull { it.key.lowercase() == q }?.let { return it.value }
+            if (q == "blume") return "flower"
             return EmojiData.englishFor(q)
         }
 

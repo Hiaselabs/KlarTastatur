@@ -142,17 +142,6 @@ class FeaturesTest {
         assertTrue(wanted.joinToString(), wanted.none { "SMS" in it })
     }
 
-    @Test fun livePruefung() {
-        val app = RuntimeEnvironment.getApplication()
-        EmojiData.ensureLoaded(app)
-        val g = GifClient(Prefs(app), "")
-        val counts = (GifClient.COMMONS_TOPICS.keys + listOf("Mann", "Auto", "Blume")).map {
-            val t = System.currentTimeMillis()
-            it + "=" + (try { g.search("gifs", it).size.toString() } catch (e: Exception) { e.toString() }) + "/" + (System.currentTimeMillis() - t) + "ms"
-        }
-        throw AssertionError("LIVE " + counts)
-    }
-
     @Test fun commonsLeavesOutUnsafeFilesAndVideos() {
         fun page(id: Int, title: String, ext: String = "gif") = "{\"pageid\":$id,\"index\":$id,\"title\":\"File:$title.$ext\",\"imageinfo\":[{" +
             "\"duration\":1.5,\"width\":300,\"height\":200,\"size\":1000,\"url\":\"https://x.org/$id.$ext\",\"thumburl\":\"https://x.org/t$id.gif\"}]}"
